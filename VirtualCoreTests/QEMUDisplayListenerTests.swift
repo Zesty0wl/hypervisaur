@@ -58,6 +58,25 @@ struct QEMUDisplayListenerTests {
         #expect(area == CGRect(x: 6, y: 0, width: 2, height: 2))
     }
 
+    /// The GPU wiring a file's pages while QEMU closes the file deadlocks both of them in the kernel.
+    @Test func theGPUOnlyReadsPixelsInPlaceWhenTheyArentInAFile() throws {
+        let listener = QEMUDisplayListener()
+        let shared = try SharedMemory(length: 8 * 4 * 4)
+
+        #expect(Self.succeeded(listener.handle(Self.call(
+            "ScanoutMap",
+            interface: QEMUDisplayListener.sharedMemoryInterface,
+            body: [.unixFD(0), .uint32(0), .uint32(8), .uint32(4), .uint32(32), .uint32(Self.bgrx)],
+            fileDescriptors: [shared.descriptor]
+        ))))
+        #expect(try #require(listener.surface).canBeReadInPlace == false)
+
+        #expect(Self.succeeded(listener.handle(Self.call("Scanout", body: [
+            .uint32(8), .uint32(4), .uint32(32), .uint32(Self.bgrx), .bytes(Data(count: 32 * 4)),
+        ]))))
+        #expect(try #require(listener.surface).canBeReadInPlace)
+    }
+
     @Test func refusesSharedMemoryThatsSmallerThanTheDisplay() throws {
         let listener = QEMUDisplayListener()
         let shared = try SharedMemory(length: 100)
@@ -212,7 +231,7 @@ struct QEMUDisplayListenerTests {
         surface.pixels.load(fromByteOffset: y * surface.bytesPerRow + x * 4, as: UInt32.self)
     }
 
-    /// Memory that's shared through a file, as QEMU shares a display on the Mac.
+    /// Memory that's shared through a file, as QEMU shares a display on Macs when it can't make shared memory.
     private final class SharedMemory {
         let descriptor: OwnedFileDescriptor
         let memory: UnsafeMutableRawPointer

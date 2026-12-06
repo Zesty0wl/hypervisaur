@@ -78,7 +78,7 @@ final class QEMUDisplayRenderer {
         descriptor.usage = .shaderRead
 
         let alignment = device.minimumLinearTextureAlignment(for: pixelFormat)
-        if surface.pixelOffset % alignment == 0, surface.bytesPerRow % alignment == 0,
+        if surface.canBeReadInPlace, surface.pixelOffset % alignment == 0, surface.bytesPerRow % alignment == 0,
            let buffer = device.makeBuffer(bytesNoCopy: surface.memory, length: surface.memoryLength, options: .storageModeShared, deallocator: { _, _ in
                /// The memory stays mapped for as long as the GPU might read it.
                withExtendedLifetime(surface) {}

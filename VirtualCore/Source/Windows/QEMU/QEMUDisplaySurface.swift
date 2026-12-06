@@ -33,6 +33,13 @@ public final class QEMUDisplaySurface: @unchecked Sendable {
     public let pixelFormat: PixelFormat
     /// Whether QEMU draws into the memory itself, rather than Hypervisaur copying what QEMU sends into it.
     public let isShared: Bool
+    /// Whether the GPU can read the pixels where they are, rather than from a copy.
+    ///
+    /// It can't when QEMU shares a file rather than memory, as QEMU does on Macs when it can't make shared memory.
+    /// The GPU driver pages a file's memory in through the file system when it wires it, while QEMU holds the file's lock
+    /// when it closes the file and writes its pages back: if both happen at once, they wait for each other in the kernel,
+    /// and neither Hypervisaur nor QEMU can quit.
+    public let canBeReadInPlace: Bool
 
     /// The start of the page-aligned memory, which the pixels start ``pixelOffset`` bytes into.
     public let memory: UnsafeMutableRawPointer
@@ -69,6 +76,7 @@ public final class QEMUDisplaySurface: @unchecked Sendable {
         self.bytesPerRow = bytesPerRow
         self.pixelFormat = pixelFormat
         self.isShared = true
+        self.canBeReadInPlace = status.st_mode & S_IFMT != S_IFREG
         self.memory = memory
         self.memoryLength = length
         self.pixelOffset = offset
@@ -87,6 +95,7 @@ public final class QEMUDisplaySurface: @unchecked Sendable {
         self.bytesPerRow = bytesPerRow
         self.pixelFormat = pixelFormat
         self.isShared = false
+        self.canBeReadInPlace = true
         self.memory = memory
         self.memoryLength = length
         self.pixelOffset = 0
