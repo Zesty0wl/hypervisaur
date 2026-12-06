@@ -13,7 +13,7 @@ enum WindowsDriversDisk {
     static let setupVersionFileName = "Setup.version"
 
     /// Changes whenever the scripts on the disk change, so that disks with older scripts are created again.
-    private static let layoutVersion = 9
+    private static let layoutVersion = 10
 
     static var contentsVersion: String { "\(WindowsDrivers.contentsVersion)/\(layoutVersion)/\(WindowsDrivers.bundledProgramsDigest)" }
 
@@ -30,6 +30,11 @@ enum WindowsDriversDisk {
     /// Fast Startup is turned off, because Hypervisaur replaces this disk while Windows is shut down. With Fast Startup, Windows
     /// resumes with the disk as it was when it shut down, so it doesn't see what's changed, and can write its old view of the
     /// disk over the new one.
+    ///
+    /// Passwords don't expire. Windows lets passwords of local accounts expire after 42 days, except for accounts that are
+    /// made while Windows is set up by hand. The account the answer file makes isn't one of those, and once its password
+    /// expires, Windows can't sign in to it by itself, and asks for a new password instead. The setup script runs before the
+    /// account is made, so it changes the limit for every account rather than marking that one.
     static let setupScript = """
     @echo off
     rem Installs the VirtIO drivers and the clipboard agent for Windows virtual machines in Hypervisaur.
@@ -37,6 +42,8 @@ enum WindowsDriversDisk {
     pnputil /add-driver "%~dp0*.inf" /subdirs /install
 
     reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power" /v HiberbootEnabled /t REG_DWORD /d 0 /f >nul
+
+    net accounts /maxpwage:unlimited >nul
 
     set "AgentFolder=%ProgramFiles%\\Hypervisaur\\SPICE Agent"
     if exist "%~dp0\(WindowsDrivers.clipboardAgent.folderName)\\vdservice.exe" (
