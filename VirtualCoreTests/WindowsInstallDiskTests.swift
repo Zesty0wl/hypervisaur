@@ -3,7 +3,7 @@ import CryptoKit
 import Testing
 @testable import VirtualCore
 
-@Suite(.enabled(if: (try? QEMUToolchain.current()) != nil), .serialized)
+@Suite(.enabled(if: (try? QEMUToolchain.current(requiring: .wimlib)) != nil), .serialized)
 struct WindowsInstallDiskTests {
     @Test func installerFilesAndAnswerFileAreCopiedToDisk() async throws {
         let directory = try makeTemporaryDirectory()
@@ -224,6 +224,11 @@ struct WindowsInstallDiskTests {
     @Test func setupScriptTurnsOffFastStartup() {
         let script = WindowsDriversDisk.setupScript
         #expect(script.contains("reg add \"HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power\" /v HiberbootEnabled /t REG_DWORD /d 0 /f"))
+    }
+
+    @Test func setupScriptStopsPasswordsFromExpiring() {
+        let script = WindowsDriversDisk.setupScript
+        #expect(script.contains("net accounts /maxpwage:unlimited"))
     }
 
     @Test func statusScriptReportsStartupAndSignInAfterSetup() {

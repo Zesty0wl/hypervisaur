@@ -22,7 +22,7 @@ public enum WindowsInstallDisk {
     ///
     /// - Parameter setup: Settings for installing Windows without interaction, or `nil` to let the user go through Windows Setup.
     public static func create(from isoURL: URL, at url: URL, setup: WindowsUnattendedSetup? = nil, onProgress: @escaping @Sendable (Progress) -> Void) async throws {
-        let toolchain = try QEMUToolchain.current()
+        let toolchain = try QEMUToolchain.current(requiring: .wimlib)
 
         guard FileManager.default.isReadableFile(atPath: isoURL.path) else {
             throw Failure("Hypervisaur can’t read the Windows installer at \(isoURL.path).")

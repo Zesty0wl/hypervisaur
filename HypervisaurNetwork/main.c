@@ -12,7 +12,7 @@
  * Windows virtual machines whose other network devices are bridged: its DHCP gives Windows an address without a gateway or name server, and it
  * has no IPv6, so that Windows doesn't send anything else through it.
  *
- * libslirp is loaded from Homebrew, where QEMU's package installs it. The network listens on the socket for QEMU to connect,
+ * libslirp is loaded from Hypervisaur's Frameworks folder, where it comes with QEMU. The network listens on the socket for QEMU to connect,
  * and exits when QEMU disconnects. With an address, a port and a command, each connection that the guest makes to the
  * address and port is served by the command, which reads and writes the connection on its standard input and output.
  */

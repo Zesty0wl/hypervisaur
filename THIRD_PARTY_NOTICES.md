@@ -8,9 +8,6 @@ These are installed separately, or downloaded when they're needed, and run as se
 
 | Software | License | How it's used |
 | --- | --- | --- |
-| [QEMU](https://www.qemu.org) | GPL-2.0 | Runs Windows virtual machines. Installed with Homebrew |
-| [libslirp](https://gitlab.freedesktop.org/slirp/libslirp) | BSD-3-Clause | The network of Windows virtual machines, which `HypervisaurNetwork` runs. Installed with QEMU's Homebrew package. Its public header is included in [HypervisaurNetwork/libslirp](./HypervisaurNetwork/libslirp), with its license |
-| [EDK2 firmware](https://github.com/tianocore/edk2) | BSD-2-Clause-Patent | UEFI firmware for Windows virtual machines, from the QEMU Homebrew package |
 | [swtpm](https://github.com/stefanberger/swtpm) | BSD-3-Clause | TPM for Windows virtual machines. Installed with Homebrew |
 | [wimlib](https://wimlib.net) | GPL-3.0 or LGPL-3.0 | Prepares the Windows installer. Installed with Homebrew |
 | [Samba](https://www.samba.org) | GPL-3.0 | Shares folders on the Mac with Windows virtual machines. Installed with Homebrew |
@@ -19,6 +16,24 @@ These are installed separately, or downloaded when they're needed, and run as se
 | [AppleDB](https://appledb.dev) | MIT | The list of macOS builds that can be installed in virtual machines, downloaded from [api.appledb.dev](https://api.appledb.dev) |
 
 ## Software that Hypervisaur includes
+
+### QEMU and the libraries it uses
+
+Hypervisaur includes QEMU, which runs Windows virtual machines as a separate program, with the UEFI firmware that comes with it and the libraries it uses. They're built from unmodified source by [Scripts/build-qemu.sh](./Scripts/build-qemu.sh), which lists the version, source and checksum of each. The app lists them in `Contents/Resources/QEMU/Versions.txt`, with their licenses in `Contents/Resources/QEMU/Licenses`. The source they were built from is published with each release as `Hypervisaur-<version>-QEMU-sources.tar`.
+
+| Software | License | How it's used |
+| --- | --- | --- |
+| [QEMU](https://www.qemu.org) | GPL-2.0 | Runs Windows virtual machines |
+| [EDK2 firmware](https://github.com/tianocore/edk2) | BSD-2-Clause-Patent | UEFI firmware for Windows virtual machines, which comes with QEMU |
+| [GLib](https://gitlab.gnome.org/GNOME/glib) | LGPL-2.1-or-later | Used by QEMU and libslirp |
+| [libslirp](https://gitlab.freedesktop.org/slirp/libslirp) | BSD-3-Clause | The network of Windows virtual machines, which `HypervisaurNetwork` runs. Its public header is included in [HypervisaurNetwork/libslirp](./HypervisaurNetwork/libslirp), with its license |
+| [usbredir](https://gitlab.freedesktop.org/spice/usbredir) | LGPL-2.1-or-later | Passes USB devices through to Windows virtual machines (the usbredirparser library) |
+| [pixman](https://pixman.org) | MIT | Used by QEMU's display |
+| [libfdt](https://git.kernel.org/pub/scm/utils/dtc/dtc.git) | BSD-2-Clause or GPL-2.0-or-later | Used by QEMU to describe the virtual machine's hardware to its firmware |
+| [PCRE2](https://github.com/PCRE2Project/pcre2) | BSD-3-Clause | Used by GLib |
+| [libffi](https://github.com/libffi/libffi) | MIT | Used by GLib |
+| [proxy-libintl](https://github.com/frida/proxy-libintl) | LGPL-2.0-or-later | Used by GLib |
+| [spice-protocol](https://gitlab.freedesktop.org/spice/spice-protocol) | BSD-3-Clause | Headers for the clipboard sharing of QEMU's SPICE agent port, used when QEMU is built |
 
 ### [BuddyKit](https://github.com/insidegui/BuddyKit)
 

@@ -8,8 +8,8 @@ extern "C" {
 
 #define SLIRP_MAJOR_VERSION 4
 #define SLIRP_MINOR_VERSION 9
-#define SLIRP_MICRO_VERSION 5
-#define SLIRP_VERSION_STRING "4.9.5"
+#define SLIRP_MICRO_VERSION 8
+#define SLIRP_VERSION_STRING "4.9.8"
 
 #define SLIRP_CHECK_VERSION(major,minor,micro)                          \
     (SLIRP_MAJOR_VERSION > (major) ||                                   \

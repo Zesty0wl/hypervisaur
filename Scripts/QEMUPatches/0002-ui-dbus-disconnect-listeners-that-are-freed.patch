@@ -1,0 +1,29 @@
+ui/dbus: don't call back listeners that have been freed
+
+A console registers a handler for its listener's connection closing, with the
+listener as its data, and frees the listener when it is disposed. The handler
+stayed connected, so when the connection closed as QEMU exited, after the
+console had been disposed, it ran with the freed listener and crashed. Connect
+it with g_signal_connect_object(), which disconnects it when the listener is
+finalized.
+
+--- a/ui/dbus-console.c
++++ b/ui/dbus-console.c
+@@ -330,9 +330,14 @@
+     }
+ 
+     g_ptr_array_add(ddc->listeners, listener);
+-    g_object_connect(listener_conn,
+-                     "swapped-signal::closed", listener_vanished_cb, listener,
+-                     NULL);
++    /*
++     * The console frees its listeners when it is disposed, before the
++     * connections close as QEMU exits: the handler has to go with the
++     * listener rather than outlive it.
++     */
++    g_signal_connect_object(listener_conn, "closed",
++                            G_CALLBACK(listener_vanished_cb), listener,
++                            G_CONNECT_SWAPPED);
+ 
+     trace_dbus_registered_listener(sender);
+     return DBUS_METHOD_INVOCATION_HANDLED;

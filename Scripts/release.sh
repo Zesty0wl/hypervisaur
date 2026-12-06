@@ -1,17 +1,23 @@
 #!/bin/zsh
 
-# Builds a notarized installer package of Hypervisaur for distribution outside the Mac App Store.
+# Builds a notarized installer package of Hypervisaur for distribution outside the Mac App Store, and an archive of the
+# source of the QEMU that comes with it, to publish alongside the package.
 #
 # Usage: Scripts/release.sh <output directory>
 #
 # Requires Developer ID Application and Developer ID Installer certificates in the keychain, a Developer ID
 # provisioning profile for the app's bundle identifier named by HYPERVISAUR_PROFILE (the app uses the USB accessory
-# entitlement, which needs one), and an App Store Connect API key for notarization:
+# entitlement, which needs one), and credentials for notarization: either a notarytool keychain profile, or an App
+# Store Connect API key.
+#
+#   HYPERVISAUR_PROFILE      name of the provisioning profile, such as "Hypervisaur Developer ID"
+#   NOTARY_KEYCHAIN_PROFILE  name of a profile saved with `xcrun notarytool store-credentials`
+#
+# or, instead of a keychain profile:
 #
 #   ASC_KEY_PATH      path to the AuthKey_XXXXXXXXXX.p8 file
 #   ASC_KEY_ID        the key's ID
 #   ASC_ISSUER_ID     the key's issuer ID
-#   HYPERVISAUR_PROFILE  name of the provisioning profile, such as "Hypervisaur Developer ID"
 
 set -euo pipefail
 
@@ -20,7 +26,10 @@ if [[ $# -ne 1 ]]; then
     exit 64
 fi
 
-for variable in ASC_KEY_PATH ASC_KEY_ID ASC_ISSUER_ID HYPERVISAUR_PROFILE; do
+NOTARY_KEYCHAIN_PROFILE="${NOTARY_KEYCHAIN_PROFILE:-}"
+required=(HYPERVISAUR_PROFILE)
+[[ -n "$NOTARY_KEYCHAIN_PROFILE" ]] || required+=(ASC_KEY_PATH ASC_KEY_ID ASC_ISSUER_ID)
+for variable in "${required[@]}"; do
     if [[ -z "${(P)variable:-}" ]]; then
         echo "Set $variable before running this script." >&2
         exit 64
@@ -43,15 +52,23 @@ ARCHIVE="$OUTPUT/Hypervisaur.xcarchive"
 EXPORT="$OUTPUT/export"
 APP="$EXPORT/Hypervisaur.app"
 PACKAGE="$OUTPUT/Hypervisaur-$VERSION.pkg"
+QEMU_SOURCES="$OUTPUT/Hypervisaur-$VERSION-QEMU-sources.tar"
 
 notarize() {
-    xcrun notarytool submit "$1" --key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 30m
+    if [[ -n "$NOTARY_KEYCHAIN_PROFILE" ]]; then
+        xcrun notarytool submit "$1" --keychain-profile "$NOTARY_KEYCHAIN_PROFILE" --wait --timeout 30m
+    else
+        xcrun notarytool submit "$1" --key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 30m
+    fi
 }
 
 echo "Building Hypervisaur $VERSION for team $TEAM_ID"
 
-rm -rf "$ARCHIVE" "$EXPORT" "$PACKAGE"
+rm -rf "$ARCHIVE" "$EXPORT" "$PACKAGE" "$QEMU_SOURCES"
 mkdir -p "$OUTPUT"
+
+# QEMU is built from source for each release, and the sources it was built from are kept for publishing with it.
+"$ROOT/Scripts/build-qemu.sh" --sources-archive "$QEMU_SOURCES"
 
 xcodebuild -project "$ROOT/VirtualBuddy.xcodeproj" -scheme VirtualBuddy -configuration Release \
     -destination "generic/platform=macOS" -archivePath "$ARCHIVE" archive
@@ -80,6 +97,20 @@ cat > "$EXPORT_OPTIONS" <<EOF
 EOF
 
 xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportPath "$EXPORT" -exportOptionsPlist "$EXPORT_OPTIONS"
+
+# QEMU can only use the Hypervisor framework with its entitlement, and only load its libraries if they're signed by the same team.
+QEMU="$APP/Contents/MacOS/qemu-system-aarch64"
+codesign --verify --strict "$QEMU"
+if ! codesign --display --entitlements - "$QEMU" 2> /dev/null | grep -q com.apple.security.hypervisor; then
+    echo "QEMU lost its Hypervisor framework entitlement when the app was exported." >&2
+    exit 70
+fi
+for library in "$APP/Contents/Frameworks"/*.dylib; do
+    if ! codesign --display --verbose=2 "$library" 2>&1 | grep -q "^TeamIdentifier=$TEAM_ID$"; then
+        echo "${library:t} isn't signed by team $TEAM_ID." >&2
+        exit 70
+    fi
+done
 
 echo "Notarizing the app"
 APP_ZIP="$OUTPUT/Hypervisaur.zip"
@@ -136,3 +167,4 @@ spctl --assess --type install --verbose "$PACKAGE"
 spctl --assess --type execute --verbose "$APP"
 
 echo "Created $PACKAGE"
+echo "Publish $QEMU_SOURCES with it: it's the source of the QEMU in the app, which the GPL requires to be available."

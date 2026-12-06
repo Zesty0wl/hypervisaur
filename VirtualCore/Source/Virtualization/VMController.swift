@@ -1003,7 +1003,7 @@ public final class VMController: ObservableObject {
 
     @available(macOS 27.0, *)
     public var usbDeviceController: VMUSBDeviceController? {
-        virtualizationInstance?.usbDeviceController
+        virtualizationInstance?.usbDeviceController ?? (instance as? QEMUInstance)?.usbDeviceController
     }
 
     public func changeBridgeInterface(to interfaceIdentifier: String) throws {

@@ -1,0 +1,61 @@
+util/memfd: share memory without a file on macOS
+
+macOS has no memfd, so qemu_memfd_alloc() fell back to an unlinked file in the
+temporary directory. The D-Bus display shares the guest's display surface with
+its client in that memory. When the client hands the mapping to the GPU, the
+GPU driver wires its pages, paging them in through APFS. Closing the file, as
+QEMU does when it replaces the surface, writes its pages back while holding the
+file's lock: the two wait for each other in the kernel, and neither process can
+be killed. Use anonymous POSIX shared memory, which has no file system behind it.
+
+--- a/util/memfd.c
++++ b/util/memfd.c
+@@ -28,6 +28,7 @@
+ #include "qemu/osdep.h"
+ 
+ #include "qapi/error.h"
++#include "qemu/atomic.h"
+ #include "qemu/error-report.h"
+ #include "qemu/memfd.h"
+ #include "qemu/host-utils.h"
+@@ -117,6 +118,32 @@
+     }
+ 
+     if (mfd == -1) {
++#ifdef CONFIG_DARWIN
++        /*
++         * macOS has no memfd, and a file in the temporary directory would be
++         * on APFS. Closing such a file writes its pages back while it holds
++         * the file's lock, which deadlocks with another process that is
++         * wiring the same pages and needs the lock to page one in, such as a
++         * GPU reading a display surface that is shared with it. Anonymous
++         * POSIX shared memory has no file system behind it. Its name is
++         * removed at once, and is at most 31 characters long.
++         */
++        static unsigned int shm_count;
++        int attempt;
++
++        for (attempt = 0; mfd == -1 && attempt < 16; attempt++) {
++            char shm_name[32];
++
++            snprintf(shm_name, sizeof(shm_name), "/qemu-%d-%u", (int)getpid(),
++                     qatomic_fetch_inc(&shm_count));
++            mfd = shm_open(shm_name, O_RDWR | O_CREAT | O_EXCL, 0600);
++            if (mfd >= 0) {
++                shm_unlink(shm_name);
++            } else if (errno != EEXIST) {
++                break;
++            }
++        }
++#else
+         const char *tmpdir = g_get_tmp_dir();
+         gchar *fname;
+ 
+@@ -124,6 +151,7 @@
+         mfd = mkstemp(fname);
+         unlink(fname);
+         g_free(fname);
++#endif
+ 
+         if (mfd == -1 ||
+             ftruncate(mfd, size) == -1) {

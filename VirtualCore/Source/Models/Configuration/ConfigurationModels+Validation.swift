@@ -56,7 +56,7 @@ public extension VBMacConfiguration {
         if provisioningEnabled, provisioningSetup, !VBMacConfiguration.hostSupportsProvisioning {
             warnings.append(VBMacConfiguration.provisioningUnsupportedHostNotice)
         }
-        if !hardware.usbDevices.isEmpty, systemType.supportsUSBPassthrough, !VBMacConfiguration.hostSupportsUSBPassthrough {
+        if !hardware.usbDevices.isEmpty, !VBMacConfiguration.hostSupportsUSBPassthrough {
             warnings.append(VBMacConfiguration.usbPassthroughUnsupportedHostNotice)
         }
 
@@ -223,8 +223,6 @@ public extension VBGuestType {
     var supportsDisplayConfiguration: Bool { true }
 
     var supportsSoundInput: Bool { self != .windows }
-
-    var supportsUSBPassthrough: Bool { self != .windows }
 
     static let supportedByHost: [VBGuestType] = {
         allCases.filter(\.isSupportedByHost)

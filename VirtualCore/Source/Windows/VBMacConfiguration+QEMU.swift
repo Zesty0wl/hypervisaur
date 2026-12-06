@@ -31,10 +31,6 @@ public extension VBMacConfiguration {
             warnings.append(Self.windowsSharedFoldersNeedNetworkNotice)
         }
 
-        if !hardware.usbDevices.isEmpty {
-            warnings.append("USB device passthrough isn’t available for Windows virtual machines.")
-        }
-
         return SupportState(errors: errors, warnings: warnings)
     }
 

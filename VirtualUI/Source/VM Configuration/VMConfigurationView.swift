@@ -108,11 +108,10 @@ struct VMConfigurationView: View {
         VMConfigurationSection.allCases.filter { section in
             switch section {
             case .bootDisk: viewModel.context == .preInstall
-            case .general, .inputAndSound, .storage, .network: true
+            case .general, .inputAndSound, .storage, .network, .usbDevices: true
             case .display: systemType.supportsDisplayConfiguration
             case .sharing: systemType.supportsSharedFolders || systemType.supportsClipboardSharing
             case .guestApp: systemType.supportsGuestApp
-            case .usbDevices: systemType.supportsUSBPassthrough
             case .provisioning: systemType.supportsProvisioning
             }
         }

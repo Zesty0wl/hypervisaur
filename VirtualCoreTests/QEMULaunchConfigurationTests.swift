@@ -53,6 +53,19 @@ struct QEMULaunchConfigurationTests {
         #expect(arguments.contains("usb-storage,bus=xhci.0,drive=drivers,removable=on"))
     }
 
+    @Test func devicesFromTheMacHaveAUSBControllerThatComesAfterEveryOtherPCIDevice() throws {
+        let vm = try makeWindowsMachine()
+        try createBootDisk(for: vm)
+
+        let arguments = try makeConfiguration(for: vm, installDiskURL: vm.windowsInstallDiskURL, driversDiskURL: vm.windowsDriversDiskURL).arguments()
+        let devices = arguments.indices.filter { arguments[$0] == "-device" && $0 + 1 < arguments.count }.map { arguments[$0 + 1] }
+        let pciDevices = devices.filter { $0.hasPrefix("nvme") || $0.hasPrefix("qemu-xhci") || $0.contains("-pci") }
+
+        #expect(pciDevices.last == "qemu-xhci,id=usbpassthrough,p2=8,p3=8")
+        #expect(QEMULaunchConfiguration.usbPassthroughBus == "usbpassthrough.0")
+        #expect(!devices.contains { $0.contains("bus=usbpassthrough.0") })
+    }
+
     @Test func virtioGPUStartsAtConfiguredDisplaySize() throws {
         var vm = try makeWindowsMachine()
         try createBootDisk(for: vm)
@@ -213,10 +226,9 @@ struct QEMULaunchConfigurationTests {
         #expect(store.bootOptionDescriptions.isEmpty)
     }
 
-    @Test(.enabled(if: Homebrew.current.map { FileManager.default.fileExists(atPath: QEMUToolchain(homebrew: $0).firmwareVariablesTemplateURL.path) } ?? false))
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: Self.builtQEMUToolchain.firmwareVariablesTemplateURL.path)))
     func firmwareVariableTemplateIsReadable() throws {
-        let toolchain = QEMUToolchain(homebrew: try #require(Homebrew.current))
-        let store = try EFIVariableStore(contentsOf: toolchain.firmwareVariablesTemplateURL)
+        let store = try EFIVariableStore(contentsOf: Self.builtQEMUToolchain.firmwareVariablesTemplateURL)
 
         #expect(store.bootOptionDescriptions.isEmpty)
     }
@@ -361,6 +373,29 @@ struct QEMULaunchConfigurationTests {
         #expect(QEMULaunchConfiguration.withoutConnections(savedEarlier) == comparable)
     }
 
+    @Test func sessionsSavedWithHomebrewsQEMUCompareTheSame() throws {
+        let vm = try makeWindowsMachine()
+        try createBootDisk(for: vm)
+
+        let comparable = try makeConfiguration(for: vm).comparableArguments()
+        let firmwareIndex = try #require(comparable.firstIndex { $0.hasPrefix(QEMULaunchConfiguration.firmwareCodeDriveOptions) })
+        #expect(!comparable[firmwareIndex].contains("Hypervisaur.app"))
+
+        var savedEarlier = comparable
+        savedEarlier[firmwareIndex] = QEMULaunchConfiguration.firmwareCodeDriveOptions + "/opt/homebrew/share/qemu/edk2-aarch64-code.fd"
+
+        #expect(QEMULaunchConfiguration.comparable(savedEarlier) == comparable)
+    }
+
+    @Test func theFirmwareComesWithTheApp() throws {
+        let vm = try makeWindowsMachine()
+        try createBootDisk(for: vm)
+
+        let arguments = try makeConfiguration(for: vm).arguments()
+
+        #expect(arguments.contains(QEMULaunchConfiguration.firmwareCodeDriveOptions + "/Applications/Hypervisaur.app/Contents/Resources/QEMU/edk2-aarch64-code.fd"))
+    }
+
     @Test func qemusNetworkRunsSambaForTheFirstNetworkDevice() throws {
         let vm = try makeWindowsMachine()
         try createBootDisk(for: vm)
@@ -448,10 +483,22 @@ struct QEMULaunchConfigurationTests {
         #expect(FileManager.default.createFile(atPath: url.path, contents: Data(count: 4096)))
     }
 
+    /// The QEMU that `Scripts/build-qemu.sh` builds, laid out like the inside of the app.
+    private static var builtQEMUToolchain: QEMUToolchain {
+        let repositoryURL = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        return QEMUToolchain(
+            appBundleURL: repositoryURL.appending(path: "Build/QEMU", directoryHint: .isDirectory),
+            homebrew: Homebrew(prefix: URL(filePath: "/opt/homebrew", directoryHint: .isDirectory))
+        )
+    }
+
     private func makeConfiguration(for vm: VBVirtualMachine, installDiskURL: URL? = nil, driversDiskURL: URL? = nil) -> QEMULaunchConfiguration {
         QEMULaunchConfiguration(
             model: vm,
-            toolchain: QEMUToolchain(homebrew: Homebrew(prefix: URL(filePath: "/opt/homebrew", directoryHint: .isDirectory))),
+            toolchain: QEMUToolchain(
+                appBundleURL: URL(filePath: "/Applications/Hypervisaur.app", directoryHint: .isDirectory),
+                homebrew: Homebrew(prefix: URL(filePath: "/opt/homebrew", directoryHint: .isDirectory))
+            ),
             runtimePaths: .init(
                 monitorSocket: URL(filePath: "/tmp/vbq-test/qmp.sock"),
                 vncSocket: URL(filePath: "/tmp/vbq-test/vnc.sock"),

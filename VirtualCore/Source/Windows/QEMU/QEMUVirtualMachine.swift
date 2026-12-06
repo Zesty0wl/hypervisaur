@@ -452,15 +452,76 @@ public final class QEMUVirtualMachine: ObservableObject {
         try await monitor.execute("device_del", arguments: ["id": QEMULaunchConfiguration.soundDeviceID])
         isSoundDeviceUnplugged = true
 
-        /// USB devices are removed right away, without the guest's help, but the removal is still reported asynchronously.
+        guard try await waitUntilUnplugged(QEMULaunchConfiguration.soundDeviceID, monitor: monitor) else {
+            throw Failure("The sound device couldn’t be unplugged to save the virtual machine’s state.")
+        }
+    }
+
+    /// USB devices are removed right away, without the guest's help, but the removal is still reported asynchronously.
+    /// Returns whether the device was removed in time.
+    private func waitUntilUnplugged(_ deviceID: String, monitor: QMPClient) async throws -> Bool {
         let deadline = ContinuousClock.now + .seconds(5)
         while ContinuousClock.now < deadline {
             let devices = try await monitor.execute("qom-list", arguments: ["path": "/machine/peripheral"]) as? [[String: Any]] ?? []
-            if !devices.contains(where: { $0["name"] as? String == QEMULaunchConfiguration.soundDeviceID }) { return }
+            if !devices.contains(where: { $0["name"] as? String == deviceID }) { return true }
             try await Task.sleep(for: .milliseconds(50))
         }
+        return false
+    }
 
-        throw Failure("The sound device couldn’t be unplugged to save the virtual machine’s state.")
+    // MARK: - USB Passthrough
+
+    /// Plugs a USB device into the guest, which QEMU reaches over the socket with the usbredir protocol. The device and its
+    /// connection are both named by the ID. See ``QEMUUSBPassthroughDevice``.
+    func plugUSBRedirection(id: String, socket: OwnedFileDescriptor) async throws {
+        guard state == .running || state == .paused else {
+            throw Failure("USB devices can only be attached while the virtual machine is running.")
+        }
+
+        let monitor = try requireMonitor()
+
+        /// The socket is handed to QEMU under the ID, and the connection takes it from there.
+        try await monitor.execute("getfd", arguments: ["fdname": id], passing: socket)
+
+        do {
+            try await monitor.execute("chardev-add", arguments: [
+                "id": id,
+                "backend": [
+                    "type": "socket",
+                    "data": ["addr": ["type": "fd", "data": ["str": id]], "server": false],
+                ],
+            ])
+        } catch {
+            _ = try? await monitor.execute("closefd", arguments: ["fdname": id])
+            throw error
+        }
+
+        do {
+            try await monitor.execute("device_add", arguments: [
+                "driver": "usb-redir",
+                "id": id,
+                "chardev": id,
+                "bus": QEMULaunchConfiguration.usbPassthroughBus,
+            ])
+        } catch {
+            _ = try? await monitor.execute("chardev-remove", arguments: ["id": id])
+            throw error
+        }
+    }
+
+    /// Unplugs a device that ``plugUSBRedirection(id:socket:)`` plugged in. QEMU removes its connection with it.
+    func unplugUSBRedirection(id: String) async {
+        guard let monitor, state != .stopped else { return }
+
+        do {
+            try await monitor.execute("device_del", arguments: ["id": id])
+            let isUnplugged = try await waitUntilUnplugged(id, monitor: monitor)
+            if !isUnplugged {
+                logger.error("USB device \(id, privacy: .public) wasn’t unplugged in time")
+            }
+        } catch {
+            logger.error("Couldn’t unplug USB device \(id, privacy: .public): \(error, privacy: .public)")
+        }
     }
 
     private func waitForMigration(monitor: QMPClient) async throws {

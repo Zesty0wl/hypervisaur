@@ -114,6 +114,12 @@ struct QEMULaunchConfiguration {
     /// The port that the Hypervisaur agent in the guest looks for, which runs programs there for the Mac.
     static let guestAgentPortName = "hypervisaur.agent"
 
+    /// The USB controller that USB devices from the Mac are plugged into.
+    static let usbPassthroughControllerID = "usbpassthrough"
+    /// How many USB 2 ports, and as many USB 3 ports, it has, which is how many devices from the Mac can be attached at once.
+    static let usbPassthroughPortCount = 8
+    static var usbPassthroughBus: String { "\(usbPassthroughControllerID).0" }
+
     func arguments() throws -> [String] {
         let configuration = model.configuration
         let hardware = configuration.hardware
@@ -131,7 +137,7 @@ struct QEMULaunchConfiguration {
             "-rtc", "base=localtime",
             /// Skips the firmware's countdown before it boots.
             "-boot", "menu=on,splash-time=0",
-            "-drive", "if=pflash,format=raw,readonly=on,file=\(toolchain.firmwareCodeURL.path.qemuOptionEscaped)",
+            "-drive", Self.firmwareCodeDriveOptions + toolchain.firmwareCodeURL.path.qemuOptionEscaped,
             "-drive", "if=pflash,format=raw,file=\(model.windowsEFIVariablesURL.path.qemuOptionEscaped)",
             "-device", displayDeviceArgument,
             "-device", "qemu-xhci,id=xhci",
@@ -186,6 +192,13 @@ struct QEMULaunchConfiguration {
             ]
         }
 
+        /// USB devices from the Mac are plugged into a controller of their own, so that the guest's own USB devices can't use
+        /// up its ports. It comes after every other PCI device, so that they keep the slots they had before it was added.
+        /// See ``QEMUUSBPassthrough``.
+        arguments += [
+            "-device", "qemu-xhci,id=\(Self.usbPassthroughControllerID),p2=\(Self.usbPassthroughPortCount),p3=\(Self.usbPassthroughPortCount)",
+        ]
+
         /// The display is served to Hypervisaur over D-Bus once QEMU is given a socket for it. See ``QEMUDisplay``.
         arguments += [
             "-display", Self.displayBackend,
@@ -223,7 +236,23 @@ struct QEMULaunchConfiguration {
             arguments[index + 1] = "$NAME"
         }
 
-        return Self.withoutConnections(arguments)
+        return Self.comparable(arguments)
+    }
+
+    /// The arguments of a saved session as they're compared with those of the virtual machine as it's set up now.
+    /// See ``comparableArguments()``.
+    static func comparable(_ arguments: [String]) -> [String] {
+        withoutFirmwareLocation(withoutConnections(arguments))
+    }
+
+    static let firmwareCodeDriveOptions = "if=pflash,format=raw,readonly=on,file="
+
+    /// The firmware is the same wherever it is, but it moves with the app, and it came from Homebrew before QEMU came
+    /// with Hypervisaur, so where it is is left out when comparing arguments.
+    static func withoutFirmwareLocation(_ arguments: [String]) -> [String] {
+        arguments.map { argument in
+            argument.hasPrefix(firmwareCodeDriveOptions) ? firmwareCodeDriveOptions + "$FIRMWARE" : argument
+        }
     }
 
     static let displayBackend = "dbus,p2p=yes"

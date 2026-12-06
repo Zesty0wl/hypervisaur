@@ -5,6 +5,8 @@ import OSLog
 import Virtualization
 import ManagedPreferencesKit
 
+/// Lists the USB devices that the user has made available to Hypervisaur, and attaches them to a virtual machine: through
+/// Virtualization for macOS and Linux, and through QEMU's USB redirection for Windows. See ``QEMUUSBPassthroughDevice``.
 @available(macOS 27.0, *)
 @Observable
 @MainActor
@@ -43,21 +45,43 @@ public final class VMUSBDeviceController {
     public private(set) var devices = [Device]()
     public private(set) var registrationErrorMessage: String?
 
-    @ObservationIgnored private let virtualMachine: VZVirtualMachine
+    private enum Engine {
+        case virtualization(VZVirtualMachine)
+        case qemu(QEMUVirtualMachine)
+    }
+
+    private enum Attachment {
+        case virtualization(VZUSBPassthroughDevice)
+        case qemu(QEMUUSBPassthroughDevice)
+    }
+
+    @ObservationIgnored private let engine: Engine
     @ObservationIgnored private let configuredDevices: [VBUSBDevice]
     @ObservationIgnored private let logger: Logger
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var policyObservation: ManagedPreferenceObservation?
     @ObservationIgnored private var isActive = false
     @ObservationIgnored private var accessories = [UInt64: AAUSBAccessory]()
-    @ObservationIgnored private var passthroughDevices = [UInt64: VZUSBPassthroughDevice]()
+    @ObservationIgnored private var attachments = [UInt64: Attachment]()
 
-    public init(
+    public convenience init(
         virtualMachine: VZVirtualMachine,
         configuredDevices: [VBUSBDevice],
         logger: Logger
     ) {
-        self.virtualMachine = virtualMachine
+        self.init(engine: .virtualization(virtualMachine), configuredDevices: configuredDevices, logger: logger)
+    }
+
+    convenience init(
+        qemuVirtualMachine: QEMUVirtualMachine,
+        configuredDevices: [VBUSBDevice],
+        logger: Logger
+    ) {
+        self.init(engine: .qemu(qemuVirtualMachine), configuredDevices: configuredDevices, logger: logger)
+    }
+
+    private init(engine: Engine, configuredDevices: [VBUSBDevice], logger: Logger) {
+        self.engine = engine
         self.configuredDevices = configuredDevices
         self.logger = logger
     }
@@ -115,7 +139,12 @@ public final class VMUSBDeviceController {
         eventTask?.cancel()
         eventTask = nil
         accessories.removeAll()
-        passthroughDevices.removeAll()
+
+        /// Devices plugged into QEMU are given back to the Mac. Virtualization does that by itself.
+        for case .qemu(let device) in attachments.values {
+            Task { await device.detach() }
+        }
+        attachments.removeAll()
         devices.removeAll()
     }
 
@@ -154,8 +183,12 @@ public final class VMUSBDeviceController {
     }
 
     private func accessoryDidDisconnect(_ accessory: AAUSBAccessory) {
+        if case .qemu(let device) = attachments[accessory.registryID] {
+            Task { await device.detach() }
+        }
+
         accessories[accessory.registryID] = nil
-        passthroughDevices[accessory.registryID] = nil
+        attachments[accessory.registryID] = nil
         devices.removeAll { $0.id == accessory.registryID }
     }
 
@@ -167,10 +200,7 @@ public final class VMUSBDeviceController {
         guard let accessory = accessories[deviceID] else {
             throw Failure("The USB device is no longer available.")
         }
-        guard passthroughDevices[deviceID] == nil else { return }
-        guard let controller = virtualMachine.usbControllers.first else {
-            throw Failure("The virtual machine doesn't have a USB controller.")
-        }
+        guard attachments[deviceID] == nil else { return }
 
         updateDevice(deviceID) {
             $0.isBusy = true
@@ -178,20 +208,7 @@ public final class VMUSBDeviceController {
         }
 
         do {
-            let configuration = VZUSBPassthroughDeviceConfiguration(device: accessory)
-            let passthroughDevice = try VZUSBPassthroughDevice(configuration: configuration)
-
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                controller.attach(device: passthroughDevice) { error in
-                    if let error {
-                        continuation.resume(throwing: error)
-                    } else {
-                        continuation.resume()
-                    }
-                }
-            }
-
-            passthroughDevices[deviceID] = passthroughDevice
+            attachments[deviceID] = try await makeAttachment(for: accessory, deviceID: deviceID)
             updateDevice(deviceID) {
                 $0.isAttached = true
                 $0.isBusy = false
@@ -210,11 +227,51 @@ public final class VMUSBDeviceController {
         }
     }
 
+    private func makeAttachment(for accessory: AAUSBAccessory, deviceID: Device.ID) async throws -> Attachment {
+        switch engine {
+        case .virtualization(let virtualMachine):
+            guard let controller = virtualMachine.usbControllers.first else {
+                throw Failure("The virtual machine doesn't have a USB controller.")
+            }
+
+            let configuration = VZUSBPassthroughDeviceConfiguration(device: accessory)
+            let passthroughDevice = try VZUSBPassthroughDevice(configuration: configuration)
+
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                controller.attach(device: passthroughDevice) { error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else {
+                        continuation.resume()
+                    }
+                }
+            }
+
+            return .virtualization(passthroughDevice)
+
+        case .qemu(let virtualMachine):
+            let device = try await QEMUUSBPassthroughDevice.attach(accessory, to: virtualMachine, logger: logger)
+            device.onEnd = { [weak self, weak device] error in
+                guard let self, let device else { return }
+                attachmentDidEnd(device, deviceID: deviceID, error: error)
+            }
+            return .qemu(device)
+        }
+    }
+
+    /// QEMU quit, or its connection to the device failed, so the device is no longer attached.
+    private func attachmentDidEnd(_ device: QEMUUSBPassthroughDevice, deviceID: Device.ID, error: Error?) {
+        guard case .qemu(let attached) = attachments[deviceID], attached === device else { return }
+
+        attachments[deviceID] = nil
+        updateDevice(deviceID) {
+            $0.isAttached = false
+            $0.errorMessage = error?.localizedDescription
+        }
+    }
+
     private func detach(deviceID: Device.ID) async throws {
-        guard let passthroughDevice = passthroughDevices[deviceID],
-              let controller = passthroughDevice.usbController
-        else {
-            passthroughDevices[deviceID] = nil
+        guard let attachment = attachments[deviceID] else {
             updateDevice(deviceID) { $0.isAttached = false }
             return
         }
@@ -225,17 +282,24 @@ public final class VMUSBDeviceController {
         }
 
         do {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                controller.detach(device: passthroughDevice) { error in
-                    if let error {
-                        continuation.resume(throwing: error)
-                    } else {
-                        continuation.resume()
+            switch attachment {
+            case .virtualization(let passthroughDevice):
+                if let controller = passthroughDevice.usbController {
+                    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                        controller.detach(device: passthroughDevice) { error in
+                            if let error {
+                                continuation.resume(throwing: error)
+                            } else {
+                                continuation.resume()
+                            }
+                        }
                     }
                 }
+            case .qemu(let device):
+                await device.detach()
             }
 
-            passthroughDevices[deviceID] = nil
+            attachments[deviceID] = nil
             updateDevice(deviceID) {
                 $0.isAttached = false
                 $0.isBusy = false
@@ -255,7 +319,7 @@ public final class VMUSBDeviceController {
             start()
             return
         }
-        for deviceID in Array(passthroughDevices.keys) {
+        for deviceID in Array(attachments.keys) {
             guard isActive else { return }
             guard devices.first(where: { $0.id == deviceID })?.isBusy != true else { continue }
             do {
@@ -284,7 +348,7 @@ public final class VMUSBDeviceController {
             productID: identifiers.1,
             productName: discoveredDevice?.productName ?? configuredName,
             manufacturerName: discoveredDevice?.manufacturerName,
-            isAttached: passthroughDevices[accessory.registryID] != nil
+            isAttached: attachments[accessory.registryID] != nil
         )
     }
 

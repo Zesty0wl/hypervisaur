@@ -35,14 +35,6 @@ public struct Homebrew: Sendable {
         prefix.appending(path: "bin").appending(path: name)
     }
 
-    public func libraryURL(named name: String) -> URL {
-        prefix.appending(path: "lib").appending(path: name)
-    }
-
-    public func sharedResourceURL(_ relativePath: String) -> URL {
-        prefix.appending(path: "share").appending(path: relativePath)
-    }
-
     /// The installed versions of the formulae, with a single run of Homebrew. Formulae that aren't installed are left out.
     public func installedVersions(of formulae: [String]) async -> [String: String] {
         /// Homebrew exits with an error when any of the formulae isn't installed, but still lists the ones that are.

@@ -83,7 +83,7 @@ Hypervisaur includes an [MCP](https://modelcontextprotocol.io) server, so you ca
 
 Hypervisaur started as a fork of [VirtualBuddy](https://github.com/insidegui/VirtualBuddy) by Guilherme Rambo, and has since been heavily reworked. VirtualBuddy's way of running macOS and Linux with Apple's Virtualization framework is still at its heart, and Hypervisaur keeps VirtualBuddy's BSD license and copyright notice. It's an independent project, not affiliated with or endorsed by VirtualBuddy, so please report problems with Hypervisaur here rather than to VirtualBuddy.
 
-Around that foundation, Hypervisaur has a library and settings of its own, Windows 11 virtual machines running with QEMU, with shared folders, clipboard sharing and saved sessions, an agent for running shells and commands in any virtual machine, following its logs and copying files in and out, a Storage window, and a server that lets coding agents create and run virtual machines. Much of that was written with [Claude Code](https://claude.com/claude-code), Anthropic's coding agent, and reviewed and tested on real virtual machines. VirtualBuddy doesn't accept contributions written with AI tools, which is why these changes live in a fork instead.
+Around that foundation, Hypervisaur has a library and settings of its own, Windows 11 virtual machines running with QEMU, with shared folders, clipboard sharing and saved sessions, an agent for running shells and commands in any virtual machine, following its logs and copying files in and out, a Storage window, and a server that lets coding agents create and run virtual machines. VirtualBuddy doesn't accept contributions made with AI tools, which is why these changes live in a fork instead.
 
 ## Features
 
@@ -126,29 +126,29 @@ Hypervisaur checks GitHub once a day for a new release, and tells you when there
   <img src="./assets/Screenshots/Windows.png" width="800" alt="Windows 11 at its desktop in a Hypervisaur window">
 </p>
 
-Choose Windows when creating a virtual machine. Hypervisaur first checks for what Windows needs on your Mac, and installs anything that's missing with a single click:
+Choose Windows when creating a virtual machine. Windows runs with [QEMU](https://www.qemu.org), which comes with Hypervisaur, using the Hypervisor framework and the UEFI firmware that comes with QEMU. Hypervisaur first checks for the rest of what Windows needs on your Mac, and installs anything that's missing with a single click:
 
 | Component | What it's for |
 | --- | --- |
-| [QEMU](https://www.qemu.org) | Runs Windows with the Hypervisor framework, using the UEFI firmware that comes with it |
 | [swtpm](https://github.com/stefanberger/swtpm) | The TPM 2.0 that Windows 11 requires |
 | [wimlib](https://wimlib.net) | Copies the Windows installer onto a disk that the virtual machine can start from quickly |
 | [Samba](https://www.samba.org) | Shares folders on your Mac with Windows |
 | Windows drivers | The virtio drivers for the network adapter, display and other devices, signed by Microsoft. They're downloaded from [UTM's guest tools](https://github.com/utmapp/qemu/releases) and checked against a known checksum. The SPICE agent that shares the clipboard comes with Hypervisaur and is installed with them |
 
-QEMU, swtpm, wimlib and Samba come from Homebrew, which you need to install yourself. Then choose the Windows disc image and give the virtual machine a name. With **Set Up Windows Automatically**, Windows installs without asking anything and signs in to a local account with the name and optional password you choose. Without it, you go through Windows Setup as usual.
+swtpm, wimlib and Samba come from Homebrew, which you need to install yourself. Hypervisaur 0.10 and earlier used QEMU from Homebrew too; if nothing else on your Mac uses it, you can remove it with `brew uninstall qemu`. Then choose the Windows disc image and give the virtual machine a name. With **Set Up Windows Automatically**, Windows installs without asking anything and signs in to a local account with the name and optional password you choose. Without it, you go through Windows Setup as usual.
 
 Installing takes about 10 minutes. Windows Setup uses a basic 800×600 display; afterwards, Windows uses the resolution in the virtual machine's display settings.
 
 ### Things to know
 
 - You need your own Windows license. Windows is installed without a product key, so it isn't activated until you activate it.
-- Windows virtual machines have sound output, and can use NAT or bridged networking. USB devices aren't available for Windows yet.
+- Windows virtual machines have sound output, and can use NAT or bridged networking.
+- On macOS 27 or later, Windows can use USB devices plugged into your Mac, such as audio interfaces, DACs and drives. First give the device to Hypervisaur from the Virtual Machine Accessories item in the menu bar, then choose it from Guest › USB Devices while Windows runs. Windows needs ARM64 drivers for the device. USB 3 drives that use UAS appear in Windows as ordinary USB drives, which are a little slower. A virtual machine's state can't be saved while a USB device is connected to it.
 - With bridged networking, Windows joins the network of the Mac interface you choose, such as Ethernet, as a computer of its own. Hypervisaur bridges it with vmnet itself, since QEMU can't. Shared folders still work: Windows gets a second network adapter that only reaches them, with no internet access or default route.
 - Windows can reach the internet and your network, but not services that only listen on your Mac's loopback interface (127.0.0.1), such as development servers. QEMU's own networking would let it; Hypervisaur runs Windows' network itself with [libslirp](https://gitlab.freedesktop.org/slirp/libslirp), which comes with QEMU, so that it doesn't. Sessions saved with earlier versions of Hypervisaur resume with QEMU's networking, until Windows next starts.
 - Each shared folder appears in Windows as a network drive named after it, starting at Z:, once you've signed in. The Hypervisaur agent connects the drives for whoever signs in, and they're served by Samba on your Mac, which only the virtual machine can reach. Read-only folders can't be changed from Windows. Folders you add or remove are shared or disconnected the next time the virtual machine starts. If Samba isn't installed yet, the virtual machine's Sharing settings offer to install it.
 - Windows' own display settings don't offer any resolutions with its display driver, so change the resolution from the resolution menu in the window's toolbar, or from Guest › Resolution. See [Resolution and full screen](#resolution-and-full-screen).
-- Save State works for Windows as it does for macOS, except while Windows Setup is running. Windows' sound device can't be saved, so it's disconnected while the state is saved and connected again when Windows resumes. A saved state may not resume after QEMU is updated with Homebrew; Hypervisaur then offers to discard it.
+- Save State works for Windows as it does for macOS, except while Windows Setup is running. Windows' sound device can't be saved, so it's disconnected while the state is saved and connected again when Windows resumes. A saved state may not resume after an update to Hypervisaur that comes with a newer QEMU; Hypervisaur then offers to discard it.
 - Text you copy on your Mac can be pasted in Windows, and the other way round. You can turn this off with Share Clipboard in the virtual machine's settings.
 - Windows virtual machines set up with Hypervisaur 0.1.0 need what's on the DRIVERS disk installing once, for the clipboard and the Hypervisaur agent: in Windows, open the DRIVERS drive, then right-click `VirtIODrivers\Setup.cmd` and choose Run as Administrator. After that, Windows keeps what's installed from the DRIVERS drive up to date by itself whenever it starts. Setup turns Fast Startup off, so that Windows always sees the newest drivers.
 - The window keeps the shape of Windows' display, and follows it when you change Windows' resolution.
@@ -273,14 +273,15 @@ Hypervisaur finds out what's shared from APFS. It knows which virtual machines c
 
 Hypervisaur builds with Xcode 26 or later.
 
-1. In `VirtualBuddy/Config/Signing.xcconfig`, set `VB_BUNDLE_ID_PREFIX` to something of your own, such as `com.yourname.`
-2. In `VirtualBuddy/Config/Security.xcconfig`, set `VB_DEVELOPMENT_TEAM` to your team ID
-3. Choose your team under Signing & Capabilities for the VirtualBuddy and VirtualBuddyGuest targets
-4. Build the `VirtualBuddy` scheme
+1. Build QEMU with `Scripts/build-qemu.sh`. It builds QEMU and the libraries it needs from source into `Build/QEMU`, which takes a few minutes, and needs meson, ninja and pkg-config (`brew install meson ninja pkgconf`). Run it again when the script changes
+2. In `VirtualBuddy/Config/Signing.xcconfig`, set `VB_BUNDLE_ID_PREFIX` to something of your own, such as `com.yourname.`
+3. In `VirtualBuddy/Config/Security.xcconfig`, set `VB_DEVELOPMENT_TEAM` to your team ID
+4. Choose your team under Signing & Capabilities for the VirtualBuddy and VirtualBuddyGuest targets
+5. Build the `VirtualBuddy` scheme
 
 The project's targets and modules keep VirtualBuddy's names so that changes from VirtualBuddy can still be merged.
 
-To build a notarized installer package for release, run `Scripts/release.sh` with a Developer ID certificate, a Developer ID provisioning profile and an App Store Connect API key. The script describes what it needs.
+To build a notarized installer package for release, run `Scripts/release.sh` with a Developer ID certificate, a Developer ID provisioning profile and credentials for notarization. The script describes what it needs. It builds QEMU afresh, and makes an archive of the sources it was built from, which is published with each release, since QEMU's license requires its source to be available.
 
 ## Acknowledgements
 

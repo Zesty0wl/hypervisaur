@@ -66,6 +66,11 @@
         {
           "target": "VirtualInstallation",
           "exclusions": [
+            "QEMUPatches/0001-memfd-share-memory-without-a-file-on-macOS.patch",
+            "QEMUPatches/0002-ui-dbus-disconnect-listeners-that-are-freed.patch",
+            "QEMUPatches/0003-hw-usb-hcd-xhci-schedule-isochronous-transfers-in-the-nearest-frame.patch",
+            "build-qemu.sh",
+            "embed-qemu.sh",
             "generate_restricted_profile.swift",
           ],
         },
@@ -462,6 +467,19 @@
           "name": "Embed Network Helper",
           "bundle-base-path": "build-products-directory",
           "relative-path": "$(CONTENTS_FOLDER_PATH)/MacOS",
+        }, {
+          "kind": "script",
+          "name": "Embed QEMU",
+          "input-paths": [
+            "$(SRCROOT)/Build/QEMU/Contents/Resources/QEMU/Versions.txt",
+            "$(SRCROOT)/Scripts/embed-qemu.sh",
+            "$(SRCROOT)/VirtualBuddy/Config/Entitlements/QEMU.entitlements",
+          ],
+          "output-paths": [
+            "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/MacOS/qemu-system-aarch64",
+          ],
+          "shell": "/bin/zsh",
+          "script": "\"$SRCROOT/Scripts/embed-qemu.sh\"\n",
         },
       ],
       "package-product-members": [
@@ -1039,7 +1057,6 @@
         "frameworks",
       ],
       "build-settings": {
-        "CODE_SIGN_ENTITLEMENTS": "HypervisaurNetwork/HypervisaurNetwork.entitlements",
         "CODE_SIGN_STYLE": "Automatic",
         "CREATE_INFOPLIST_SECTION_IN_BINARY": "YES",
         "DEVELOPMENT_TEAM": "8352865GK4",

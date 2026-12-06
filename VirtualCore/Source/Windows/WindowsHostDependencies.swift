@@ -2,10 +2,10 @@ import Foundation
 import Combine
 import OSLog
 
-/// Software that must be installed on the host before Windows virtual machines can run.
+/// Software that must be installed on the host before Windows virtual machines can run. QEMU, which runs them, comes with
+/// Hypervisaur. See ``QEMUToolchain``.
 public enum WindowsHostDependency: String, CaseIterable, Identifiable, Sendable {
     case homebrew
-    case qemu
     case swtpm
     case wimlib
     case samba
@@ -16,7 +16,6 @@ public enum WindowsHostDependency: String, CaseIterable, Identifiable, Sendable 
     public var name: String {
         switch self {
         case .homebrew: "Homebrew"
-        case .qemu: "QEMU"
         case .swtpm: "swtpm"
         case .wimlib: "wimlib"
         case .samba: "Samba"
@@ -27,7 +26,6 @@ public enum WindowsHostDependency: String, CaseIterable, Identifiable, Sendable 
     public var summary: String {
         switch self {
         case .homebrew: "Package manager used to install the other components."
-        case .qemu: "Runs Windows using the Hypervisor framework, with UEFI firmware for ARM."
         case .swtpm: "Software TPM 2.0, required by Windows 11."
         case .wimlib: "Prepares the Windows installer so the virtual machine can read it quickly."
         case .samba: "Shares folders on your Mac with Windows."
@@ -38,7 +36,6 @@ public enum WindowsHostDependency: String, CaseIterable, Identifiable, Sendable 
     public var systemImage: String {
         switch self {
         case .homebrew: "shippingbox"
-        case .qemu: "cpu"
         case .swtpm: "lock.shield"
         case .wimlib: "doc.zipper"
         case .samba: "folder"
@@ -50,7 +47,6 @@ public enum WindowsHostDependency: String, CaseIterable, Identifiable, Sendable 
     public var formula: String? {
         switch self {
         case .homebrew, .windowsDrivers: nil
-        case .qemu: "qemu"
         case .swtpm: "swtpm"
         case .wimlib: "wimlib"
         case .samba: "samba"
@@ -215,9 +211,6 @@ public final class WindowsHostDependencies: ObservableObject {
         switch dependency {
         case .homebrew:
             return true
-        case .qemu:
-            return [toolchain.qemuURL, toolchain.firmwareCodeURL, toolchain.firmwareVariablesTemplateURL, toolchain.slirpLibraryURL]
-                .allSatisfy { FileManager.default.fileExists(atPath: $0.path) }
         case .swtpm:
             return FileManager.default.isExecutableFile(atPath: toolchain.swtpmURL.path)
         case .wimlib:
@@ -230,43 +223,70 @@ public final class WindowsHostDependencies: ObservableObject {
     }
 }
 
-/// Paths to the tools and firmware that are used to run Windows virtual machines.
+/// Paths to the tools and firmware that are used to run Windows virtual machines. QEMU, its firmware and the libraries
+/// it uses come with Hypervisaur, built by `Scripts/build-qemu.sh`, so that it has what Hypervisaur needs, such as USB
+/// redirection, and only changes when Hypervisaur does. swtpm and wimlib come from Homebrew.
 public struct QEMUToolchain: Sendable {
     public let qemuURL: URL
     public let swtpmURL: URL
     public let wimlibURL: URL
     public let firmwareCodeURL: URL
     public let firmwareVariablesTemplateURL: URL
-    /// The user networking library that QEMU's package installs, which ``QEMUNetwork`` runs the virtual machine's network with.
+    /// The user networking library that comes with QEMU, which ``QEMUNetwork`` runs the virtual machine's network with.
     public let slirpLibraryURL: URL
 
-    public init(homebrew: Homebrew) {
-        qemuURL = homebrew.binaryURL(named: "qemu-system-aarch64")
+    /// - Parameter appBundleURL: Hypervisaur's app bundle, which QEMU comes in.
+    public init(appBundleURL: URL = Bundle.main.bundleURL, homebrew: Homebrew) {
+        let contentsURL = appBundleURL.appending(path: "Contents", directoryHint: .isDirectory)
+        qemuURL = contentsURL.appending(path: "MacOS/qemu-system-aarch64")
+        firmwareCodeURL = contentsURL.appending(path: "Resources/QEMU/edk2-aarch64-code.fd")
+        firmwareVariablesTemplateURL = contentsURL.appending(path: "Resources/QEMU/edk2-arm-vars.fd")
+        slirpLibraryURL = contentsURL.appending(path: "Frameworks/libslirp.0.dylib")
         swtpmURL = homebrew.binaryURL(named: "swtpm")
         wimlibURL = homebrew.binaryURL(named: "wimlib-imagex")
-        firmwareCodeURL = homebrew.sharedResourceURL("qemu/edk2-aarch64-code.fd")
-        firmwareVariablesTemplateURL = homebrew.sharedResourceURL("qemu/edk2-arm-vars.fd")
-        slirpLibraryURL = homebrew.libraryURL(named: "libslirp.0.dylib")
     }
 
-    /// The toolchain installed on this Mac. Throws if something that's needed is missing.
-    public static func current() throws -> QEMUToolchain {
+    /// The parts of the toolchain that something needs.
+    public struct Components: OptionSet, Sendable {
+        public let rawValue: Int
+
+        public init(rawValue: Int) {
+            self.rawValue = rawValue
+        }
+
+        /// QEMU, its firmware and libslirp, which come with Hypervisaur.
+        public static let qemu = Components(rawValue: 1 << 0)
+        public static let swtpm = Components(rawValue: 1 << 1)
+        public static let wimlib = Components(rawValue: 1 << 2)
+
+        public static let all: Components = [.qemu, .swtpm, .wimlib]
+    }
+
+    /// The toolchain on this Mac. Throws if any of the components that are required is missing.
+    public static func current(requiring components: Components = .all) throws -> QEMUToolchain {
         guard let brew = Homebrew.current else {
-            throw Failure("Homebrew is not installed. Windows virtual machines need QEMU and swtpm from Homebrew.")
+            throw Failure("Homebrew is not installed. Windows virtual machines need swtpm and wimlib from Homebrew.")
         }
 
         let toolchain = QEMUToolchain(homebrew: brew)
 
-        let required: [(URL, String)] = [
-            (toolchain.qemuURL, "qemu"),
-            (toolchain.firmwareCodeURL, "qemu"),
-            (toolchain.firmwareVariablesTemplateURL, "qemu"),
-            (toolchain.slirpLibraryURL, "libslirp"),
-            (toolchain.swtpmURL, "swtpm"),
-            (toolchain.wimlibURL, "wimlib"),
-        ]
+        if components.contains(.qemu) {
+            let included = [toolchain.qemuURL, toolchain.firmwareCodeURL, toolchain.firmwareVariablesTemplateURL, toolchain.slirpLibraryURL]
 
-        if let missing = required.first(where: { !FileManager.default.fileExists(atPath: $0.0.path) }) {
+            if let missing = included.first(where: { !FileManager.default.fileExists(atPath: $0.path) }) {
+                throw Failure("\(missing.lastPathComponent) is missing from Hypervisaur. Install Hypervisaur again.")
+            }
+        }
+
+        var installed = [(URL, String)]()
+        if components.contains(.swtpm) {
+            installed.append((toolchain.swtpmURL, "swtpm"))
+        }
+        if components.contains(.wimlib) {
+            installed.append((toolchain.wimlibURL, "wimlib"))
+        }
+
+        if let missing = installed.first(where: { !FileManager.default.fileExists(atPath: $0.0.path) }) {
             throw Failure("\(missing.0.lastPathComponent) is missing. Install it with “brew install \(missing.1)”.")
         }
 

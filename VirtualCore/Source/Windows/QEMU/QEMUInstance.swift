@@ -29,6 +29,15 @@ final class QEMUInstance: VMEngineInstance {
     private let library: VMLibraryController
     private let onVMStop: (Error?) -> Void
     private var machine: QEMUVirtualMachine?
+
+    /// Typed as `AnyObject` because the controller needs macOS 27, which stored properties can't require.
+    private var usbDeviceControllerStorage: AnyObject?
+
+    @available(macOS 27.0, *)
+    private(set) var usbDeviceController: VMUSBDeviceController? {
+        get { usbDeviceControllerStorage as? VMUSBDeviceController }
+        set { usbDeviceControllerStorage = newValue }
+    }
     private var setupCompletionTask: Task<Void, Never>?
     /// Set while the virtual machine is released on purpose, which isn't news for whoever is told that it stopped.
     private var isReleasing = false
@@ -83,6 +92,29 @@ final class QEMUInstance: VMEngineInstance {
             library.unregisterBootedVM(self)
             throw error
         }
+
+        startUSBDeviceMonitoring(for: machine)
+    }
+
+    private func startUSBDeviceMonitoring(for machine: QEMUVirtualMachine) {
+        guard #available(macOS 27.0, *) else { return }
+
+        usbDeviceController?.stop()
+
+        let controller = VMUSBDeviceController(
+            qemuVirtualMachine: machine,
+            configuredDevices: effectiveModel.configuration.hardware.usbDevices,
+            logger: logger
+        )
+        usbDeviceController = controller
+        controller.start()
+    }
+
+    private func stopUSBDeviceMonitoring() {
+        guard #available(macOS 27.0, *) else { return }
+
+        usbDeviceController?.stop()
+        usbDeviceController = nil
     }
 
     private func prepareDevices(forInstallation: Bool) async throws -> QEMUVirtualMachine.Devices {
@@ -150,6 +182,7 @@ final class QEMUInstance: VMEngineInstance {
     }
 
     func resume() async throws {
+        if #available(macOS 27.0, *) { await usbDeviceController?.enforcePolicy() }
         try await requireMachine().resume()
     }
 
@@ -215,6 +248,7 @@ final class QEMUInstance: VMEngineInstance {
     private func handleStop(_ error: Error?) {
         setupCompletionTask?.cancel()
         setupCompletionTask = nil
+        stopUSBDeviceMonitoring()
         machine = nil
         restoredModel = nil
         guestAgentInfoObservation = nil
@@ -232,7 +266,15 @@ extension QEMUInstance: VMSessionSavingInstance {
     var runtimeSaveEligibility: SavedSessionEligibility {
         guard let machine else { return .supported }
 
-        return SavedSessionEligibility(issues: machine.isInstallerAttached ? [.windowsSetupInProgress] : [])
+        var issues = [SavedSessionEligibility.Issue]()
+        if machine.isInstallerAttached {
+            issues.append(.windowsSetupInProgress)
+        }
+        /// The device's state lives in the device, which QEMU's saved state can't hold.
+        if #available(macOS 27.0, *), usbDeviceController?.devices.contains(where: \.isAttached) == true {
+            issues.append(.usbDeviceAttached)
+        }
+        return SavedSessionEligibility(issues: issues)
     }
 
     func pauseForSaving() async throws -> Bool {
@@ -322,7 +364,7 @@ extension QEMUInstance: VMSessionSavingInstance {
             network: description.network ?? .qemu
         )
 
-        guard try machine.comparableArguments() == QEMULaunchConfiguration.withoutConnections(description.arguments) else {
+        guard try machine.comparableArguments() == QEMULaunchConfiguration.comparable(description.arguments) else {
             throw SavedSessionError.configurationChanged("Hypervisaur starts Windows virtual machines differently from when this session was saved.")
         }
 
