@@ -101,12 +101,14 @@ xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportPath "$EXPORT" -exportO
 # QEMU can only use the Hypervisor framework with its entitlement, and only load its libraries if they're signed by the same team.
 QEMU="$APP/Contents/MacOS/qemu-system-aarch64"
 codesign --verify --strict "$QEMU"
-if ! codesign --display --entitlements - "$QEMU" 2> /dev/null | grep -q com.apple.security.hypervisor; then
+# codesign's output is kept before it's searched: with pipefail, grep -q stopping at the first match would make codesign,
+# and so the check, fail with a broken pipe.
+if [[ "$(codesign --display --entitlements - "$QEMU" 2> /dev/null)" != *com.apple.security.hypervisor* ]]; then
     echo "QEMU lost its Hypervisor framework entitlement when the app was exported." >&2
     exit 70
 fi
 for library in "$APP/Contents/Frameworks"/*.dylib; do
-    if ! codesign --display --verbose=2 "$library" 2>&1 | grep -q "^TeamIdentifier=$TEAM_ID$"; then
+    if ! grep -qx "TeamIdentifier=$TEAM_ID" <<< "$(codesign --display --verbose=2 "$library" 2>&1)"; then
         echo "${library:t} isn't signed by team $TEAM_ID." >&2
         exit 70
     fi
