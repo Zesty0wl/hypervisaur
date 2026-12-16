@@ -118,7 +118,9 @@ Around that foundation, Hypervisaur has a library and settings of its own, Windo
 
 Download the installer package from the latest release on the [Releases](../../releases) page and open it. It installs Hypervisaur in your Applications folder.
 
-Hypervisaur checks GitHub once a day for a new release, and tells you when there is one. To update, download the new installer package and open it; your virtual machines stay as they are. You can also choose Hypervisaur › Check for Updates, or turn the daily check off in Settings.
+Hypervisaur checks GitHub once a day for a new release, and tells you when there is one. Click Install and Relaunch to update; your virtual machines stay as they are. To have updates downloaded in the background and installed when you quit, turn on “Install updates automatically” in Settings. You can also choose Hypervisaur › Check for Updates, or turn the daily check off in Settings.
+
+Hypervisaur only installs updates that are signed by the same developer and notarized by Apple. Administrators of the Mac can update it without entering a password. Other accounts are offered the installer package, which asks for one.
 
 ## Windows virtual machines
 

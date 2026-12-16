@@ -39,10 +39,12 @@ public struct SettingsScreen: View {
     @EnvironmentObject private var container: VBSettingsContainer
     /// `nil` when the app can't update itself, which hides the update settings.
     private var enableAutomaticUpdates: Binding<Bool>?
+    private var installUpdatesAutomatically: Binding<Bool>
     private var deepLinkSentinel: () -> DeepLinkSentinel
 
-    public init(previewTab: SettingsTab? = nil, enableAutomaticUpdates: Binding<Bool>?, deepLinkSentinel: @escaping @autoclosure () -> DeepLinkSentinel) {
+    public init(previewTab: SettingsTab? = nil, enableAutomaticUpdates: Binding<Bool>?, installUpdatesAutomatically: Binding<Bool>, deepLinkSentinel: @escaping @autoclosure () -> DeepLinkSentinel) {
         self.enableAutomaticUpdates = enableAutomaticUpdates
+        self.installUpdatesAutomatically = installUpdatesAutomatically
         self.deepLinkSentinel = deepLinkSentinel
 
         #if DEBUG
@@ -81,6 +83,7 @@ public struct SettingsScreen: View {
                 GeneralSettingsView(
                     settings: $container.settings,
                     enableAutomaticUpdates: enableAutomaticUpdates,
+                    installUpdatesAutomatically: installUpdatesAutomatically,
                     alert: $alert
                 )
             case .virtualization:
@@ -116,7 +119,7 @@ private extension VBSettingsContainer {
 extension SettingsScreen {
     @ViewBuilder
     static func preview(_ tab: SettingsTab? = nil) -> some View {
-        SettingsScreen(previewTab: tab, enableAutomaticUpdates: .constant(true), deepLinkSentinel: .preview)
+        SettingsScreen(previewTab: tab, enableAutomaticUpdates: .constant(true), installUpdatesAutomatically: .constant(false), deepLinkSentinel: .preview)
             .environmentObject(VBSettingsContainer.preview)
     }
 }

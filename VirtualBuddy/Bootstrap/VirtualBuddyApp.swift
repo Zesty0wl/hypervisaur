@@ -50,9 +50,10 @@ struct VirtualBuddyApp: App {
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(after: .appInfo) {
-                Button("Check for Updates…") {
-                    updateController.checkForUpdates(nil)
+                Button(updatesController.menuTitle) {
+                    updatesController.performMenuAction()
                 }
+                .disabled(!updatesController.isMenuActionEnabled)
             }
 
             CommandGroup(after: .newItem) {

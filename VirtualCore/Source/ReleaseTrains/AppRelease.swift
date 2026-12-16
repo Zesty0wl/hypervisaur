@@ -3,15 +3,30 @@ import BuddyFoundation
 
 /// A release of Hypervisaur published on GitHub, where people download it from.
 public struct AppRelease: Hashable, Sendable {
+    /// The installer package that comes with a release.
+    public struct Package: Hashable, Sendable {
+        public var url: URL
+        /// The checksum that GitHub calculated when the package was uploaded, in lowercase hexadecimal.
+        public var sha256: String
+
+        public init(url: URL, sha256: String) {
+            self.url = url
+            self.sha256 = sha256
+        }
+    }
+
     public var version: SoftwareVersion
     public var name: String
     /// The release's page, which has its installer.
     public var pageURL: URL
+    /// `nil` if the release doesn't have a package, or GitHub doesn't have a checksum for it.
+    public var package: Package?
 
-    public init(version: SoftwareVersion, name: String, pageURL: URL) {
+    public init(version: SoftwareVersion, name: String, pageURL: URL, package: Package? = nil) {
         self.version = version
         self.name = name
         self.pageURL = pageURL
+        self.package = package
     }
 }
 
@@ -20,6 +35,25 @@ extension AppRelease: Decodable {
         case tagName = "tag_name"
         case name
         case pageURL = "html_url"
+        case assets
+    }
+
+    private struct Asset: Decodable {
+        var name: String
+        var digest: String?
+        var downloadURL: URL
+
+        enum CodingKeys: String, CodingKey {
+            case name
+            case digest
+            case downloadURL = "browser_download_url"
+        }
+
+        var package: Package? {
+            let prefix = "sha256:"
+            guard name.hasSuffix(".pkg"), downloadURL.scheme == "https", let digest, digest.hasPrefix(prefix) else { return nil }
+            return Package(url: downloadURL, sha256: digest.dropFirst(prefix.count).lowercased())
+        }
     }
 
     /// Decodes a release as GitHub's REST API describes it. Releases are tagged with their version, such as `v0.2.0`.
@@ -37,6 +71,7 @@ extension AppRelease: Decodable {
         self.version = version
         self.name = name.flatMap { $0.isEmpty ? nil : $0 } ?? "Hypervisaur \(version)"
         self.pageURL = try container.decode(URL.self, forKey: .pageURL)
+        self.package = try container.decodeIfPresent([Asset].self, forKey: .assets)?.lazy.compactMap(\.package).first
     }
 }
 

@@ -13,6 +13,7 @@ struct GeneralSettingsView: View {
     @Binding var settings: VBSettings
     /// `nil` when the app can't update itself, which hides the update settings.
     var enableAutomaticUpdates: Binding<Bool>?
+    @Binding var installUpdatesAutomatically: Bool
     @Binding var alert: AlertContent
 
     @State private var libraryPathText = ""
@@ -51,10 +52,12 @@ struct GeneralSettingsView: View {
             if let enableAutomaticUpdates {
                 Section {
                     Toggle("Automatically check for updates", isOn: enableAutomaticUpdates)
+                    Toggle("Install updates automatically", isOn: $installUpdatesAutomatically)
+                        .disabled(!enableAutomaticUpdates.wrappedValue)
                 } header: {
                     Text("App Updates")
                 } footer: {
-                    Text("Hypervisaur checks GitHub for a new release once a day, and tells you when there is one.")
+                    Text("Hypervisaur checks GitHub for a new release once a day, and tells you when there is one. If you let it install updates automatically, it downloads them in the background and installs them when you quit.")
                         .settingsFooterStyle()
                 }
             }

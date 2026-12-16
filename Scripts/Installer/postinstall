@@ -1,0 +1,13 @@
+#!/bin/sh
+
+# Gives the installed app the same access as the Applications folder, which administrators can change without a password.
+# Hypervisaur replaces itself when it updates (see AppUpdateInstaller), and couldn't if only root could change it.
+#
+# The app works without this, and offers the installer package for updates instead, so a problem here doesn't make the
+# installation fail.
+
+app="$2/Hypervisaur.app"
+
+/usr/sbin/chown -R root:admin "$app" && /bin/chmod -R g+w "$app" || echo "Couldn't change the access to $app"
+
+exit 0

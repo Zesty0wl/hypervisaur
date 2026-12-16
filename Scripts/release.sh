@@ -133,7 +133,9 @@ COMPONENT_PLIST="$OUTPUT/components.plist"
 pkgbuild --analyze --root "$PACKAGE_ROOT" "$COMPONENT_PLIST"
 plutil -replace 0.BundleIsRelocatable -bool NO "$COMPONENT_PLIST"
 
+# The package's script lets administrators change the installed app, which is how the app updates itself.
 pkgbuild --root "$PACKAGE_ROOT" --component-plist "$COMPONENT_PLIST" --install-location /Applications \
+    --scripts "$ROOT/Scripts/Installer" \
     --identifier "$BUNDLE_ID.pkg" --version "$VERSION" "$COMPONENT"
 
 DISTRIBUTION="$OUTPUT/distribution.xml"

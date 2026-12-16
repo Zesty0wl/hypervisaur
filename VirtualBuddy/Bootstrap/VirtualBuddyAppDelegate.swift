@@ -143,6 +143,7 @@ import SwiftUI
     private func cancelTermination(for sender: NSApplication) {
         sender.shouldTerminateWhenLastAssertionInvalidated = false
         terminationTask = nil
+        updateController.terminationWasCancelled()
 
         sender.reply(toApplicationShouldTerminate: false)
     }
@@ -150,6 +151,10 @@ import SwiftUI
     private func finishTerminationAfterGuestTeardown() async {
         await library.stopGuestCommunication()
         NSApp.reply(toApplicationShouldTerminate: true)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        updateController.applicationWillTerminate()
     }
 
     private var settingsWindow: NSWindow?
@@ -165,11 +170,8 @@ import SwiftUI
             return
         }
 
-        let rootView = SettingsScreen(
-            enableAutomaticUpdates: updateController.automaticUpdatesBinding,
-            deepLinkSentinel: DeepLinkHandler.shared.sentinel
-        )
-        .environmentObject(settingsContainer)
+        let rootView = AppSettingsView(updateController: updateController)
+            .environmentObject(settingsContainer)
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: SettingsScreen.width, height: SettingsScreen.minHeight),
@@ -186,6 +188,19 @@ import SwiftUI
         self.settingsWindow = window
     }
 
+}
+
+/// Keeps the settings for updates current when they're changed somewhere else, such as in the alert about a new release.
+private struct AppSettingsView: View {
+    @ObservedObject var updateController: SoftwareUpdateController
+
+    var body: some View {
+        SettingsScreen(
+            enableAutomaticUpdates: $updateController.automaticUpdatesEnabled,
+            installUpdatesAutomatically: $updateController.automaticInstallationEnabled,
+            deepLinkSentinel: DeepLinkHandler.shared.sentinel
+        )
+    }
 }
 
 extension NSWindow {
