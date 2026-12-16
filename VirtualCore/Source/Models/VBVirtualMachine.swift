@@ -194,6 +194,31 @@ extension VBVirtualMachine {
         return !metadata.installFinished || !FileManager.default.fileExists(atPath: hardwareModelURL.path)
     }
 
+    /// Whether the virtual machine has to start from the disc its system is installed from, because there's no system on it yet.
+    ///
+    /// ``Metadata/installFinished`` is set as soon as a Linux virtual machine starts, which is before Linux has been installed, so
+    /// for Linux it also depends on whether anything has been installed on the boot disk.
+    public var needsInstallDisc: Bool {
+        guard let installImageURL = metadata.installImageURL else { return false }
+        guard metadata.installFinished else { return true }
+        guard configuration.systemType == .linux else { return false }
+        /// The disc may have been deleted since, and the system may be on another disk.
+        return FileManager.default.isReadableFile(atPath: installImageURL.path) && !hasSystemOnBootDisk
+    }
+
+    /// Goes by how much has been written to the boot disk, which works for every format. A blank disk image takes up to about 15 MB,
+    /// and any system takes more than this.
+    private var hasSystemOnBootDisk: Bool {
+        let minimumSystemSize = 64 * 1_000_000
+
+        guard let device = try? bootDevice else { return true }
+        let url = diskImageURL(for: device)
+        /// The disk image is created the first time the virtual machine starts.
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        guard let size = try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey]).totalFileAllocatedSize else { return true }
+        return size >= minimumSystemSize
+    }
+
     /// Conforming to ``VBStorageDeviceContainer``, which defaults this to `false`.
     /// When restoring from a saved state, disk image creation is not allowed, but when bootstrapping
     /// a virtual machine, disk image creation is allowed.

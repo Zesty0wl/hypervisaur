@@ -173,6 +173,16 @@ public final class VMController: ObservableObject {
     /// `true` between resuming a restored session and cleaning up the package it was restored from.
     private var isRestoreCompletionPending = false
 
+    /// Replaces the options, except that a virtual machine without a system always starts from the disc it's installed from.
+    /// Whoever asks for other options, such as to start it straight away, may not know that there's nothing on it yet.
+    public func updateOptions(_ newOptions: VMSessionOptions) {
+        var newOptions = newOptions
+        if virtualMachineModel.needsInstallDisc {
+            newOptions.bootOnInstallDevice = true
+        }
+        options = newOptions
+    }
+
     public init(with vm: VBVirtualMachine, library: VMLibraryController, options: VMSessionOptions? = nil) {
         self.id = vm.id
         self.name = vm.name
@@ -181,13 +191,7 @@ public final class VMController: ObservableObject {
         self.guestAppDiskImage = GuestAdditionsDiskImage(source: vm.configuration.guestAppDiskImageSource)
 
         virtualMachineModel.reloadMetadata()
-        if virtualMachineModel.metadata.installImageURL != nil && !virtualMachineModel.metadata.installFinished {
-            self.options.bootOnInstallDevice = true
-        }
-
-        if let options {
-            self.options = options
-        }
+        updateOptions(options ?? .default)
 
         self.state = restingState
 
