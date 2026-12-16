@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import OSLog
+import Virtualization
 import VirtualWormhole
 
 /// The disc that the Hypervisaur agent for Linux is installed from, which is attached to Linux virtual machines until the agent
@@ -116,52 +117,60 @@ enum LinuxGuestTools {
         }
     }
 
+    /// The disc that the agent is installed from, which stays attached to the virtual machine until the agent has connected.
+    ///
+    /// Linux works without the agent, so a problem with the disc doesn't keep the virtual machine from starting.
+    static func storageDevices(for model: VBVirtualMachine, discImageURL: () throws -> URL = { try LinuxGuestTools.discImageURL() }) -> [VZStorageDeviceConfiguration] {
+        guard !hasAgentConnected(in: model) else { return [] }
+
+        do {
+            let attachment = try VZDiskImageStorageDeviceAttachment(url: discImageURL(), readOnly: true)
+            return [VZUSBMassStorageDeviceConfiguration(attachment: attachment)]
+        } catch {
+            let logger = Logger(subsystem: VirtualCoreConstants.subsystemName, category: "LinuxGuestTools")
+            logger.error("Starting \(model.name, privacy: .public) without the disc for the agent, which couldn't be made or attached: \(error, privacy: .public)")
+            return []
+        }
+    }
+
     /// The disc, which is made from the files that come with the app the first time it's needed, and again when they change.
-    /// It doesn't need to be mounted to be made, unlike a FAT disk.
-    static func discImageURL() async throws -> URL {
+    static func discImageURL(in directoryURL: URL? = nil) throws -> URL {
+        let directoryURL = directoryURL ?? discCacheURL
+
         guard let sourceURL = Bundle.virtualCore.url(forResource: resourceFolderName, withExtension: nil) else {
             throw Failure("Hypervisaur doesn’t include the agent for Linux.")
         }
 
+        let files = try fileNames.map { name in
+            ISO9660Image.File(name: name, contents: try Data(contentsOf: sourceURL.appending(path: name)))
+        }
+
         var hasher = SHA256()
-        for name in fileNames {
-            let data = try Data(contentsOf: sourceURL.appending(path: name))
-            hasher.update(data: Data(name.utf8))
-            hasher.update(data: data)
+        for file in files {
+            hasher.update(data: Data(file.name.utf8))
+            hasher.update(data: file.contents)
         }
         let digest = hasher.finalize().prefix(6).map { String(format: "%02x", $0) }.joined()
-
-        let cacheURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appending(path: Bundle.main.bundleIdentifier ?? "Hypervisaur", directoryHint: .isDirectory)
-            .appending(path: "LinuxGuestTools", directoryHint: .isDirectory)
-        let discURL = cacheURL.appending(path: "Hypervisaur-\(digest).iso")
+        let discURL = directoryURL.appending(path: "Hypervisaur-\(digest).iso")
 
         if FileManager.default.fileExists(atPath: discURL.path) {
             return discURL
         }
 
-        try FileManager.default.createDirectory(at: cacheURL, withIntermediateDirectories: true)
-
-        let stagingURL = FileManager.default.temporaryDirectory.appending(path: "LinuxGuestTools-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: stagingURL, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: stagingURL) }
-
-        for name in fileNames {
-            try FileManager.default.copyItem(at: sourceURL.appending(path: name), to: stagingURL.appending(path: name))
-        }
-
-        let temporaryDiscURL = cacheURL.appending(path: ".\(UUID().uuidString).iso")
-        defer { try? FileManager.default.removeItem(at: temporaryDiscURL) }
-
-        try await HostCommand.run("/usr/bin/hdiutil", ["makehybrid", "-iso", "-joliet", "-default-volume-name", volumeName, "-o", temporaryDiscURL.path, stagingURL.path])
-
-        try FileManager.default.moveItem(at: temporaryDiscURL, to: discURL)
+        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        try ISO9660Image(volumeName: volumeName, files: files).data().write(to: discURL, options: .atomic)
 
         /// Earlier versions of the disc aren't needed any more.
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: cacheURL.path)) ?? [] where name.hasSuffix(".iso") && !name.hasPrefix(".") && name != discURL.lastPathComponent {
-            try? FileManager.default.removeItem(at: cacheURL.appending(path: name))
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: directoryURL.path)) ?? [] where name.hasSuffix(".iso") && !name.hasPrefix(".") && name != discURL.lastPathComponent {
+            try? FileManager.default.removeItem(at: directoryURL.appending(path: name))
         }
 
         return discURL
+    }
+
+    private static var discCacheURL: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appending(path: Bundle.main.bundleIdentifier ?? "Hypervisaur", directoryHint: .isDirectory)
+            .appending(path: "LinuxGuestTools", directoryHint: .isDirectory)
     }
 }

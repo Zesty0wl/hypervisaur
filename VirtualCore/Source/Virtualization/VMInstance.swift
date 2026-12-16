@@ -212,12 +212,7 @@ public final class VMInstance: NSObject, ObservableObject {
         let bootDevice = try await helper.createBootBlockDevice()
         let additionalBlockDevices = try await helper.createAdditionalBlockDevices()
 
-        /// The disc that the Hypervisaur agent is installed from stays attached to Linux guests until the agent has connected.
-        var toolsDevices = [VZStorageDeviceConfiguration]()
-        if model.configuration.systemType == .linux, !LinuxGuestTools.hasAgentConnected(in: model) {
-            let attachment = try VZDiskImageStorageDeviceAttachment(url: try await LinuxGuestTools.discImageURL(), readOnly: true)
-            toolsDevices.append(VZUSBMassStorageDeviceConfiguration(attachment: attachment))
-        }
+        let toolsDevices = model.configuration.systemType == .linux ? LinuxGuestTools.storageDevices(for: model) : []
 
         c.storageDevices = installDevice + [bootDevice] + additionalBlockDevices + toolsDevices
 
