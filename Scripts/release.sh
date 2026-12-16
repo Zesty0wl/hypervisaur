@@ -18,6 +18,11 @@
 #   ASC_KEY_PATH      path to the AuthKey_XXXXXXXXXX.p8 file
 #   ASC_KEY_ID        the key's ID
 #   ASC_ISSUER_ID     the key's issuer ID
+#
+# Optionally, when QEMU hasn't changed since the last release:
+#
+#   HYPERVISAUR_QEMU_SOURCES  path to the last release's archive of QEMU's sources, to use the QEMU that's in Build/QEMU
+#                             already, which was built from them, rather than building it again
 
 set -euo pipefail
 
@@ -68,7 +73,27 @@ rm -rf "$ARCHIVE" "$EXPORT" "$PACKAGE" "$QEMU_SOURCES"
 mkdir -p "$OUTPUT"
 
 # QEMU is built from source for each release, and the sources it was built from are kept for publishing with it.
-"$ROOT/Scripts/build-qemu.sh" --sources-archive "$QEMU_SOURCES"
+# One that's been built already is only used if it's from the same sources, build script and patches as this release.
+if [[ -n "${HYPERVISAUR_QEMU_SOURCES:-}" ]]; then
+    echo "Using the QEMU that's been built already"
+    PUBLISHED="$(mktemp -d)"
+    tar -xf "$HYPERVISAUR_QEMU_SOURCES" -C "$PUBLISHED" build-qemu.sh QEMUPatches
+    if ! cmp -s "$PUBLISHED/build-qemu.sh" "$ROOT/Scripts/build-qemu.sh" || ! diff -rq "$PUBLISHED/QEMUPatches" "$ROOT/Scripts/QEMUPatches" > /dev/null; then
+        echo "QEMU's build script or patches have changed since ${HYPERVISAUR_QEMU_SOURCES:t}, so it has to be built again." >&2
+        exit 65
+    fi
+    rm -rf "$PUBLISHED"
+    # Versions.txt starts with a comment, then lists the name, version, URL and checksum of everything that was built.
+    tail -n +2 "$ROOT/Build/QEMU/Contents/Resources/QEMU/Versions.txt" | while read -r package; do
+        if ! grep -qF "\"$package\"" "$ROOT/Scripts/build-qemu.sh"; then
+            echo "The QEMU in Build/QEMU was built from other sources: $package" >&2
+            exit 65
+        fi
+    done
+    cp "$HYPERVISAUR_QEMU_SOURCES" "$QEMU_SOURCES"
+else
+    "$ROOT/Scripts/build-qemu.sh" --sources-archive "$QEMU_SOURCES"
+fi
 
 xcodebuild -project "$ROOT/VirtualBuddy.xcodeproj" -scheme VirtualBuddy -configuration Release \
     -destination "generic/platform=macOS" -archivePath "$ARCHIVE" archive
