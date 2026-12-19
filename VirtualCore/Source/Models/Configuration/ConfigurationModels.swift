@@ -1047,14 +1047,26 @@ extension Int {
 
 extension UInt64 {
 
-    static let vb_suggestedMemorySize: UInt64 = {
-        let hostMemory = ProcessInfo.processInfo.physicalMemory
-        var memorySize = hostMemory / 2
+    /// The memory a new virtual machine gets unless the user chooses otherwise: a quarter of the Mac's memory, in whole
+    /// gigabytes, but at least 4 GB and at most 8 GB, and never more than half of the Mac's memory.
+    ///
+    /// Memory a guest has touched stays with the virtual machine until it stops, so a generous default takes it away from the
+    /// Mac for good; 8 GB is plenty for most guests, and users who need more can raise it. That gives 4 GB on Macs with up to
+    /// 16 GB, 6 GB with 24 GB, and 8 GB with 32 GB or more.
+    static let vb_suggestedMemorySize: UInt64 = suggestedMemorySize(forHostMemory: ProcessInfo.processInfo.physicalMemory)
+
+    static let vb_suggestedMemoryFloor: UInt64 = 4 * .storageGigabyte
+    static let vb_suggestedMemoryCeiling: UInt64 = 8 * .storageGigabyte
+
+    static func suggestedMemorySize(forHostMemory hostMemory: UInt64) -> UInt64 {
+        let quarter = (hostMemory / 4 / .storageGigabyte) * .storageGigabyte
+        var memorySize = Swift.min(Swift.max(quarter, vb_suggestedMemoryFloor), vb_suggestedMemoryCeiling)
+        memorySize = Swift.min(memorySize, hostMemory / 2)
         memorySize = Swift.max(memorySize, VZVirtualMachineConfiguration.minimumAllowedMemorySize)
         memorySize = Swift.min(memorySize, VZVirtualMachineConfiguration.maximumAllowedMemorySize)
 
         return memorySize
-    }()
+    }
 
 }
 
