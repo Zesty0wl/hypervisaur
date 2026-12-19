@@ -8,14 +8,15 @@ import VirtualCore
 /// Starting and stopping go through the app's URL scheme, so the app asks the user once whether to allow it.
 enum VirtualMachineTools {
     static var all: [MCPTool] {
-        [listVirtualMachines, getStatus, getWindowsRequirements, installWindowsRequirements, createWindowsVM, waitForWindowsVM, startVM, stopVM, takeScreenshot, cloneVM, runCommand, getGuestLogs]
+        [listVirtualMachines, getStatus, getWindowsRequirements, installWindowsRequirements, createWindowsVM, waitForWindowsVM, startVM, stopVM, configureVM, takeScreenshot, cloneVM, runCommand, getGuestLogs]
     }
 
     static let instructions = """
     Creates and runs Windows 11 virtual machines in Hypervisaur on this Mac. create_windows_vm installs Windows without \
     any interaction and signs in to a local account, which takes about 10 minutes; call wait_for_windows_vm afterwards \
     to wait until the desktop is ready. take_screenshot shows what's on a running virtual machine's display, and clone_vm \
-    makes a copy of a virtual machine that can run alongside it. run_command runs commands in a running virtual machine, \
+    makes a copy of a virtual machine that can run alongside it, and configure_vm changes its memory, cores or network \
+    while it's shut down. run_command runs commands in a running virtual machine, \
     in PowerShell on Windows, and get_guest_logs shows its recent log entries. The first time Hypervisaur is asked to \
     start or stop something, it asks the user to allow it.
     """
@@ -86,9 +87,10 @@ enum VirtualMachineTools {
             "password": property("string", "The account's password. Without one, the account has no password and Windows signs in to it every time it starts."),
             "name": property("string", "The name of the virtual machine in Hypervisaur. Defaults to \"Windows 11\", numbered if that's taken."),
             "disk_size_gb": property("integer", "The size of the virtual machine's disk in gigabytes. At least 64; defaults to 80. The disk only uses as much space as it contains."),
-            "memory_gb": property("integer", "The memory for the virtual machine in gigabytes. At least 4; defaults to \(VBMacDevice.defaultWindows.memorySize / .storageGigabyte)."),
+            "memory_gb": property("integer", "The memory for the virtual machine in gigabytes. At least 4; defaults to \(VBMacDevice.defaultWindows.memorySize / .storageGigabyte) on this Mac (a quarter of its memory, from 4 to 8 GB). Change it later with configure_vm."),
             "cpu_count": property("integer", "The number of processor cores. Defaults to \(VBMacDevice.defaultWindows.cpuCount)."),
             "installer_path": property("string", "The path of the Windows 11 for ARM disc image (ISO). Defaults to the installer used for the most recent Windows virtual machine, or the only Windows ARM ISO in Downloads."),
+            "network": property("string", networkArgumentDescription + " Defaults to \"nat\"."),
             "start": property("boolean", "Whether to start the virtual machine and begin installing Windows. Defaults to true."),
         ], required: ["username"]),
         run: { arguments, progress in
@@ -132,6 +134,79 @@ enum VirtualMachineTools {
             return try await stop(model, progress: progress)
         }
     )
+
+    private static let configureVM = MCPTool(
+        name: "configure_vm",
+        title: "Configure Virtual Machine",
+        description: """
+        Changes a virtual machine's memory, processor cores or network. Only the settings given change. A Windows virtual \
+        machine must be shut down; other virtual machines use the changes the next time they start. With only name, shows \
+        the virtual machine's current settings, what this Mac allows, and the network interfaces that can be bridged to.
+        """,
+        inputSchema: schema([
+            "name": property("string", "The name of the virtual machine."),
+            "memory_gb": property("integer", "The memory for the virtual machine in gigabytes. At least 4 for Windows, \(VBMacDevice.minimumMemorySizeInGigabytes) for other systems, and at most \(VBMacDevice.maximumMemorySizeInGigabytes) on this Mac."),
+            "cpu_count": property("integer", "The number of processor cores, from \(VBMacDevice.virtualCPUCountRange.lowerBound) to \(VBMacDevice.virtualCPUCountRange.upperBound) on this Mac."),
+            "network": property("string", networkArgumentDescription),
+        ], required: ["name"]),
+        run: { arguments, _ in
+            var model = try Library.machine(named: try arguments.requiredString("name"))
+            let memory = arguments.integer("memory_gb")
+            let cpuCount = arguments.integer("cpu_count")
+            let network = arguments.string("network")
+
+            guard memory != nil || cpuCount != nil || network != nil else {
+                return """
+                \(model.name): \(Hardware.describe(model.configuration.hardware)).
+                Memory can be \(Hardware.memoryRange(for: model.configuration.systemType).lowerBound / .storageGigabyte) to \(VBMacDevice.maximumMemorySizeInGigabytes) GB and cores \(VBMacDevice.virtualCPUCountRange.lowerBound) to \(VBMacDevice.virtualCPUCountRange.upperBound) on this Mac.
+                \(Network.availableInterfaces())
+                """
+            }
+
+            let isWindows = model.configuration.systemType == .windows
+            guard !isWindows || WindowsGuestStatus(for: model) == .stopped else {
+                throw Failure("\(model.name) is running. Shut it down with stop_vm first.")
+            }
+
+            var hardware = model.configuration.hardware
+
+            if let memory {
+                let size = UInt64(max(memory, 0)) * .storageGigabyte
+                let range = Hardware.memoryRange(for: model.configuration.systemType)
+                guard range.contains(size) else {
+                    throw Failure("\(model.name) can have between \(range.lowerBound / .storageGigabyte) and \(range.upperBound / .storageGigabyte) GB of memory on this Mac.")
+                }
+                hardware.memorySize = size
+            }
+
+            if let cpuCount {
+                guard VBMacDevice.virtualCPUCountRange.contains(cpuCount) else {
+                    throw Failure("\(model.name) can have between \(VBMacDevice.virtualCPUCountRange.lowerBound) and \(VBMacDevice.virtualCPUCountRange.upperBound) processor cores on this Mac.")
+                }
+                hardware.cpuCount = cpuCount
+            }
+
+            if let network {
+                let bridgeInterfaceID = try Network.bridgeInterfaceID(for: network)
+                if let bridgeInterfaceID {
+                    try VBNetworkDevice.validateBridgeInterface(bridgeInterfaceID)
+                }
+                hardware.useNetwork(bridgeInterfaceID: bridgeInterfaceID)
+            }
+
+            model.configuration.hardware = hardware
+            try model.saveMetadata()
+
+            let when = isWindows ? "" : " It uses them the next time it starts."
+            return "\(model.name) now has \(Hardware.describe(hardware)).\(when)"
+        }
+    )
+
+    private static let networkArgumentDescription = """
+    How the virtual machine connects to the network: "nat" to share the Mac's address, "bridge" to join the network of \
+    the first interface that can be bridged to when it starts, or the name of one of the Mac's interfaces to bridge to, \
+    such as "en0".
+    """
 
     private static let takeScreenshot = MCPTool(
         name: "take_screenshot",
@@ -259,7 +334,8 @@ enum VirtualMachineTools {
             setup: WindowsUnattendedSetup(accountName: username, password: arguments["password"]?.stringValue),
             diskSize: UInt64(arguments.integer("disk_size_gb") ?? Int(VBManagedDiskImage.defaultWindowsBootDiskImageSize / .storageGigabyte)) * .storageGigabyte,
             memorySize: arguments.integer("memory_gb").map { UInt64($0) * .storageGigabyte } ?? defaults.memorySize,
-            cpuCount: arguments.integer("cpu_count") ?? defaults.cpuCount
+            cpuCount: arguments.integer("cpu_count") ?? defaults.cpuCount,
+            bridgeInterfaceID: try arguments.string("network").flatMap(Network.bridgeInterfaceID(for:))
         )
 
         if await Requirements.onlyDriversAreMissing() {
@@ -274,7 +350,7 @@ enum VirtualMachineTools {
         }
 
         let account = request.setup?.password == nil ? "\(username), without a password" : username
-        let created = "Created \(model.name) with \(request.diskSize / .storageGigabyte) GB disk, \(request.memorySize / .storageGigabyte) GB memory and \(request.cpuCount) cores, from \(installerURL.path). Windows will sign in to the local account \(account)."
+        let created = "Created \(model.name) with \(request.diskSize / .storageGigabyte) GB disk, \(Hardware.describe(model.configuration.hardware)), from \(installerURL.path). Windows will sign in to the local account \(account)."
 
         guard arguments.bool("start") ?? true else {
             return created + " It hasn't been started; call start_vm to install Windows."
@@ -418,6 +494,56 @@ enum VirtualMachineTools {
 
     private static func property(_ type: String, _ description: String) -> JSONValue {
         ["type": .string(type), "description": .string(description)]
+    }
+}
+
+// MARK: - Hardware
+
+private enum Hardware {
+    static func memoryRange(for systemType: VBGuestType) -> ClosedRange<UInt64> {
+        let minimum = systemType == .windows ? VBMacDevice.minimumWindowsMemorySize : UInt64(VBMacDevice.minimumMemorySizeInGigabytes) * .storageGigabyte
+        return minimum...(UInt64(VBMacDevice.maximumMemorySizeInGigabytes) * .storageGigabyte)
+    }
+
+    static func describe(_ hardware: VBMacDevice) -> String {
+        "\(hardware.memorySize / .storageGigabyte) GB memory, \(hardware.cpuCount) cores and \(Network.describe(hardware))"
+    }
+}
+
+// MARK: - Network
+
+private enum Network {
+    /// The bridge interface that a network argument asks for, or `nil` for NAT.
+    static func bridgeInterfaceID(for argument: String) throws -> String? {
+        switch argument.lowercased() {
+        case "nat": return nil
+        case "bridge", "bridged", "automatic": return VBNetworkDevice.automaticBridgeID
+        default:
+            guard VBNetworkDevice.bridgeInterfaces.contains(where: { $0.id == argument }) else {
+                throw Failure("“\(argument)” isn't a network option. Use \"nat\", \"bridge\" or one of these interfaces: \(interfaceList()).")
+            }
+            return argument
+        }
+    }
+
+    static func describe(_ hardware: VBMacDevice) -> String {
+        guard let device = hardware.networkDevices.first else { return "no network" }
+        switch device.kind {
+        case .NAT: return "NAT networking"
+        case .bridge:
+            guard device.id != VBNetworkDevice.automaticBridgeID else { return "a bridged network on the first available interface" }
+            let name = VBNetworkDevice.bridgeInterfaces.first(where: { $0.id == device.id })?.name
+            return "a network bridged to \(device.id)\(name.map { " (\($0))" } ?? "")"
+        }
+    }
+
+    static func availableInterfaces() -> String {
+        "Interfaces that can be bridged to: \(interfaceList())."
+    }
+
+    private static func interfaceList() -> String {
+        let interfaces = VBNetworkDevice.bridgeInterfaces
+        return interfaces.isEmpty ? "none" : interfaces.map { "\($0.id) (\($0.name))" }.joined(separator: ", ")
     }
 }
 

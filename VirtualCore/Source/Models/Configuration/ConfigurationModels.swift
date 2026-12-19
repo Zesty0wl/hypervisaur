@@ -943,6 +943,35 @@ public extension VBNetworkDevice {
     static var bridgeInterfaces: [VBNetworkDeviceInterface] {
         VZBridgedNetworkInterface.networkInterfaces.map(VBNetworkDeviceInterface.init)
     }
+
+    /// Checks that a virtual machine can be bridged to the interface: ``automaticBridgeID``, or one of ``bridgeInterfaces``.
+    static func validateBridgeInterface(_ interfaceID: String) throws {
+        guard !VirtualBuddyManagedPreferences.bridgedNetworkingDisabled else {
+            throw Failure("Bridged networking is disabled by your organization.")
+        }
+        guard interfaceID != automaticBridgeID else { return }
+
+        let available = bridgeInterfaces
+        guard available.contains(where: { $0.id == interfaceID }) else {
+            let list = available.map { "\($0.id) (\($0.name))" }.joined(separator: ", ")
+            throw Failure("This Mac has no network interface “\(interfaceID)” to bridge to. Interfaces that can be bridged to: \(list.isEmpty ? "none" : list).")
+        }
+    }
+}
+
+public extension VBMacDevice {
+    /// Gives the virtual machine a single network device: NAT when `bridgeInterfaceID` is `nil`, otherwise bridged to that
+    /// interface of the Mac (or ``VBNetworkDevice/automaticBridgeID``). The device keeps its MAC address, so the guest keeps
+    /// the address its network gave it.
+    mutating func useNetwork(bridgeInterfaceID: String?) {
+        let macAddress = networkDevices.first?.macAddress ?? VZMACAddress.randomLocallyAdministered().string.uppercased()
+
+        if let bridgeInterfaceID {
+            networkDevices = [VBNetworkDevice(id: bridgeInterfaceID, name: bridgeInterfaceID, kind: .bridge, macAddress: macAddress)]
+        } else {
+            networkDevices = [VBNetworkDevice(macAddress: macAddress)]
+        }
+    }
 }
 
 // MARK: - Helpers

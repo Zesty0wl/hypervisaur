@@ -12,6 +12,9 @@ public enum WindowsVirtualMachineProvisioner {
         public var diskSize: UInt64
         public var memorySize: UInt64
         public var cpuCount: Int
+        /// The Mac's network interface to bridge the virtual machine to, or ``VBNetworkDevice/automaticBridgeID`` for the
+        /// first that can be bridged to when it starts. `nil` uses NAT.
+        public var bridgeInterfaceID: String?
 
         public init(
             name: String,
@@ -19,7 +22,8 @@ public enum WindowsVirtualMachineProvisioner {
             setup: WindowsUnattendedSetup?,
             diskSize: UInt64 = VBManagedDiskImage.defaultWindowsBootDiskImageSize,
             memorySize: UInt64 = VBMacDevice.defaultWindows.memorySize,
-            cpuCount: Int = VBMacDevice.defaultWindows.cpuCount
+            cpuCount: Int = VBMacDevice.defaultWindows.cpuCount,
+            bridgeInterfaceID: String? = nil
         ) {
             self.name = name
             self.installerURL = installerURL
@@ -27,6 +31,7 @@ public enum WindowsVirtualMachineProvisioner {
             self.diskSize = diskSize
             self.memorySize = memorySize
             self.cpuCount = cpuCount
+            self.bridgeInterfaceID = bridgeInterfaceID
         }
     }
 
@@ -59,6 +64,7 @@ public enum WindowsVirtualMachineProvisioner {
 
             model.configuration.hardware.memorySize = request.memorySize
             model.configuration.hardware.cpuCount = request.cpuCount
+            model.configuration.hardware.useNetwork(bridgeInterfaceID: request.bridgeInterfaceID)
             if let index = model.configuration.hardware.storageDevices.firstIndex(where: \.isBootVolume),
                case .managedImage(var image) = model.configuration.hardware.storageDevices[index].backing {
                 image.size = request.diskSize
@@ -107,6 +113,10 @@ public enum WindowsVirtualMachineProvisioner {
 
         guard VBMacDevice.virtualCPUCountRange.contains(request.cpuCount) else {
             throw Failure("Windows virtual machines can have between \(VBMacDevice.virtualCPUCountRange.lowerBound) and \(VBMacDevice.virtualCPUCountRange.upperBound) processor cores on this Mac.")
+        }
+
+        if let bridgeInterfaceID = request.bridgeInterfaceID {
+            try VBNetworkDevice.validateBridgeInterface(bridgeInterfaceID)
         }
 
         _ = try QEMUToolchain.current()
