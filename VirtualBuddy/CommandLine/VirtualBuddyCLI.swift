@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import ArgumentParser
 
 /**
@@ -19,6 +19,8 @@ struct VirtualBuddyCLI {
             return
         }
 
+        await keepOutOfDock()
+
         /// Remove any arguments injected by Xcode (such as `-NSDocumentRevisionsDebugMode`).
         /// Also remove first argument, which is the name of the command itself.
         let sanitizedArguments: [String] = CommandLine.arguments
@@ -38,5 +40,17 @@ struct VirtualBuddyCLI {
          Placed at the end here just in case the behavior changes for async commands in the future.
          **/
         exit(0)
+    }
+
+    /// The tools run the app's executable from inside its bundle, so once one uses AppKit, such as `vbmcp` sending a
+    /// request to the app, the system takes it for the app and shows it in the Dock with the app's icon, one for each
+    /// copy that's running. The tools never have windows of their own.
+    ///
+    /// Outside the session of someone who's signed in at the Mac, such as over SSH, there's no window server to connect
+    /// to, and nothing to keep out of the Dock.
+    @MainActor
+    private static func keepOutOfDock() {
+        guard CGSessionCopyCurrentDictionary() != nil else { return }
+        NSApplication.shared.setActivationPolicy(.prohibited)
     }
 }

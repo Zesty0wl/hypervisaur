@@ -5,4 +5,5 @@ releases are on [GitHub Releases](https://github.com/Zesty0wl/hypervisaur/releas
 
 ## Unreleased
 
-Nothing yet.
+- **The MCP server no longer shows in the Dock.** Each coding agent that used it, such as each Claude Code session, added
+  another Hypervisaur icon to the Dock while it ran. Hypervisaur's command-line tools now stay out of the Dock.
