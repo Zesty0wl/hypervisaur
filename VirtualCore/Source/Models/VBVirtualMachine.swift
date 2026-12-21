@@ -327,13 +327,20 @@ public extension VBVirtualMachine {
         try saveMetadata()
     }
 
-    func saveMetadata() throws {
+    /// Writes the model to its bundle.
+    ///
+    /// - Parameter includingConfiguration: `false` leaves the configuration file as it is, for changes that only touch
+    /// ``metadata``. A copy of the model that was loaded a while ago then can't undo changes that another process, such as
+    /// `vbmcp`, made to the configuration since.
+    func saveMetadata(includingConfiguration: Bool = true) throws {
         #if DEBUG
         guard !ProcessInfo.isSwiftUIPreview else { return }
         #endif
 
-        let configData = try PropertyListEncoder.virtualBuddy.encode(configuration)
-        try write(configData, forMetadataFileNamed: Self.configurationFilename)
+        if includingConfiguration {
+            let configData = try PropertyListEncoder.virtualBuddy.encode(configuration)
+            try write(configData, forMetadataFileNamed: Self.configurationFilename)
+        }
 
         let metaData = try PropertyListEncoder.virtualBuddy.encode(metadata)
         try write(metaData, forMetadataFileNamed: Self.metadataFilename)

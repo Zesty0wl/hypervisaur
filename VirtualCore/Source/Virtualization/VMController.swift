@@ -162,6 +162,9 @@ public final class VMController: ObservableObject {
 
     private var cancellables = Set<AnyCancellable>()
 
+    /// The configuration as it was last read from the bundle or written to it.
+    private var savedConfiguration: VBMacConfiguration?
+
     private let guestAppDiskImage: GuestAdditionsDiskImage
 
     /// Serializes everything that changes the virtual machine's lifecycle.
@@ -191,6 +194,7 @@ public final class VMController: ObservableObject {
         self.guestAppDiskImage = GuestAdditionsDiskImage(source: vm.configuration.guestAppDiskImageSource)
 
         virtualMachineModel.reloadMetadata()
+        savedConfiguration = virtualMachineModel.configuration
         updateOptions(options ?? .default)
 
         self.state = restingState
@@ -199,12 +203,8 @@ public final class VMController: ObservableObject {
         $virtualMachineModel
             .dropFirst()
             .debounce(for: .milliseconds(50), scheduler: DispatchQueue.main)
-            .sink { updatedModel in
-                do {
-                    try updatedModel.saveMetadata()
-                } catch {
-                    assertionFailure("Failed to save configuration: \(error)")
-                }
+            .sink { [weak self] updatedModel in
+                self?.save(updatedModel)
             }
             .store(in: &cancellables)
 
@@ -223,6 +223,28 @@ public final class VMController: ObservableObject {
         if !VBMacConfiguration.appBuildAllowsDFUMode {
             self.options.bootInDFUMode = false
         }
+    }
+
+    /// Writes the configuration only when it's the configuration that changed. Metadata that changes by itself, such as
+    /// the boot date, then doesn't overwrite settings that another process, such as `vbmcp`, changed while this was open.
+    private func save(_ model: VBVirtualMachine) {
+        do {
+            let configurationChanged = model.configuration != savedConfiguration
+            try model.saveMetadata(includingConfiguration: configurationChanged)
+            if configurationChanged {
+                savedConfiguration = model.configuration
+            }
+        } catch {
+            assertionFailure("Failed to save configuration: \(error)")
+        }
+    }
+
+    /// Picks up settings that another process, such as `vbmcp`, changed since they were loaded, unless they have also
+    /// been changed here and not saved yet.
+    func reloadConfigurationIfUnchanged() {
+        guard virtualMachineModel.configuration == savedConfiguration else { return }
+        virtualMachineModel.reloadMetadata()
+        savedConfiguration = virtualMachineModel.configuration
     }
 
     private var instance: (any VMEngineInstance)?
@@ -495,6 +517,10 @@ public final class VMController: ObservableObject {
 
         /// The bundle can't change while it's being copied.
         await library.waitForDuplication(of: virtualMachineModel.id)
+
+        /// A window that stays open after its virtual machine shuts down would otherwise start it with the settings it
+        /// loaded when it opened.
+        reloadConfigurationIfUnchanged()
 
         /// A virtual machine that was saved but couldn't be stopped is still around. Only the recovery options can resolve that.
         if case .recoveryRequired(let issue) = state, issue.isStopFailure {

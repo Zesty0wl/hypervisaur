@@ -18,3 +18,7 @@ releases are on [GitHub Releases](https://github.com/Zesty0wl/hypervisaur/releas
   virtual machine's settings, what your Mac allows, and the interfaces that can be bridged to.
 - Bridged networking that's turned off by your organization, or an interface your Mac doesn't have, is reported when the
   virtual machine is created or changed, rather than when it starts.
+- **Settings changed while a virtual machine's window is open are no longer lost.** A window that stayed open after its
+  virtual machine shut down started it again with the memory and cores it had when the window opened, and then saved
+  those over the new ones. This happened to changes made with `configure_vm`. Now the window picks up the new settings
+  when the virtual machine starts, and saving the boot date or the system the agent reports leaves the settings alone.

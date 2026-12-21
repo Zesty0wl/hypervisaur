@@ -293,7 +293,7 @@ public final class VMInstance: NSObject, ObservableObject {
                 if let hash = image.blurHash(numberOfComponents: (Int.vbBlurHashSize, Int.vbBlurHashSize)) {
                     self.virtualMachineModel.metadata.backgroundHash = BlurHashToken(value: hash, size: .vbBlurHashSize)
                 }
-                try self.virtualMachineModel.saveMetadata()
+                try self.virtualMachineModel.saveMetadata(includingConfiguration: false)
             } catch {
                 self.logger.error("Error saving guest desktop picture: \(error, privacy: .public)")
             }

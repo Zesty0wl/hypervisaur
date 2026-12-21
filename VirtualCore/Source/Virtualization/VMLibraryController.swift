@@ -380,7 +380,7 @@ public final class VMLibraryController: ObservableObject {
                         .require("Background hash generation failed.")
 
                     machine.metadata.backgroundHash = BlurHashToken(value: hash)
-                    try await MainActor.run { try machine.saveMetadata() }
+                    try await MainActor.run { try machine.saveMetadata(includingConfiguration: false) }
 
                     logger.info("Migrated background hash for \(machine.name)")
                 } catch {
